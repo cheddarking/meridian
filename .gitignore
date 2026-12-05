@@ -1,0 +1,29 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Rust
+target/
+
+# Large local data and model artifacts
+data/
+models/
+*.parquet
+*.bin
+*.gguf
+*.onnx
+
+# OS, environment, and editors
+.DS_Store
+.env
+.env.*
+*.swp
+.vscode/
+.idea/
