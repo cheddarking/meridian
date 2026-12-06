@@ -19,6 +19,11 @@ Meridian is a research and engineering initiative to restore Tim Berners-Lee's o
 uv sync --python 3.12 --extra dev
 uv run pytest -v
 uv run python -m oracle1.evaluate --docs 4000 --queries 100 --json
+
+# Optional: build and evaluate on 10,000 real web pages + real AI slop (GPU recommended)
+uv sync --python 3.12 --extra dev --extra scale
+uv run python scripts/build_real_corpus.py --output data/real_10k --docs 10000 --queries 100
+uv run python -m oracle1.evaluate --external data/real_10k --json
 ```
 
 ## Repository Structure
@@ -41,13 +46,18 @@ meridian/
 │   ├── README.md                             # Runbooks for Oracle #1, OpenEvolve, ShinkaEvolve, Harness²
 │   ├── openevolve_config.yaml                # OpenEvolve MAP-Elites config targeting oracle1/
 │   └── shinkaevolve_config.yaml              # ShinkaEvolve config targeting oracle1/
-└── oracle1/
-    ├── __init__.py
-    ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
-    ├── candidate.py                          # Evolvable Cell-Residual RaBitQ + Rare Filter + MDL Track A/B
-    ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator
-    └── tests/
-        └── test_oracle1.py                   # Isolation, serialization round-trip & evaluator tests
+├── oracle1/
+│   ├── __init__.py
+│   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
+│   ├── candidate.py                          # Evolvable Cell-Residual RaBitQ + Rare Filter + MDL Track A/B
+│   ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator
+│   ├── redteam.py                            # Adversarial slop evasion suite (RT-001, RT-002)
+│   └── tests/
+│       ├── test_oracle1.py                   # Isolation, serialization round-trip & evaluator tests
+│       ├── test_redteam.py                   # Frozen Red-Team regression tests
+│       └── test_real_corpus_builder.py       # Offline tests for real-web dataset builder helpers
+└── scripts/
+    └── build_real_corpus.py                  # Stream FineWeb-Edu + Qwen slop + 256-d GPU embeddings
 ```
 
 - [Architecture & Protocol Research](docs/research/01-architecture-meridian.md)

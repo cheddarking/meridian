@@ -8,6 +8,11 @@ This directory wires Meridian’s custom deterministic oracles into external opt
 uv sync --python 3.12 --extra dev
 uv run pytest -v
 uv run python -m oracle1.evaluate --docs 4000 --queries 100 --json
+
+# Evaluate against 10,000 real FineWeb-Edu pages + Qwen2.5 LLM slop + 256-d embeddings
+uv sync --python 3.12 --extra dev --extra scale
+uv run python scripts/build_real_corpus.py --output data/real_10k --docs 10000 --queries 100
+uv run python -m oracle1.evaluate --external data/real_10k --json
 ```
 
 `oracle1/evaluate.py` enforces strict label isolation (`CrawlDocument` only) and full binary round-trip verification (`index.serialize()` -> measure exact `len(blob)` -> `MeridianIndex.deserialize(blob)` -> query).

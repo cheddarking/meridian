@@ -28,6 +28,7 @@ packages = ["oracle1"]
 
 [tool.pytest.ini_options]
 testpaths = ["oracle1/tests"]
+pythonpath = ["."]
 addopts = "-q"
 
 [tool.ruff]
