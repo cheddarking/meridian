@@ -27,3 +27,7 @@ models/
 *.swp
 .vscode/
 .idea/
+
+# Repomix outputs
+repomix-output.*
+
