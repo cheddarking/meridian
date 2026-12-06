@@ -26,6 +26,8 @@ uv run python -m oracle1.evaluate --docs 4000 --queries 100 --json
 ```text
 meridian/
 ├── .gitignore
+├── AGENTS.md                                 # Cross-agent contract (Antigravity, Pi, OpenCode, Codex)
+├── CLAUDE.md                                 # @AGENTS.md shim for Claude Code
 ├── README.md
 ├── pyproject.toml
 ├── docs/
