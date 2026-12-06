@@ -1,0 +1,39 @@
+# OpenEvolve configuration for Stage-0 Oracle #1
+# Target: oracle1/candidate.py evaluated by oracle1/evaluate.py
+
+max_iterations: 50
+checkpoint_interval: 10
+log_level: INFO
+
+llm:
+  # Override with your OpenAI-compatible or Gemini endpoint
+  primary_model: "gemini-3.1-pro"
+  secondary_model: "gemini-3.1-flash"
+  temperature: 0.7
+  max_tokens: 8192
+
+database:
+  population_size: 24
+  archive_size: 16
+  num_islands: 4
+  migration_interval: 8
+  migration_rate: 0.15
+  feature_dimensions:
+    - "bytes_per_page"
+    - "small_site_discovery_rate"
+  feature_bins: 8
+
+evaluator:
+  timeout: 120
+  cascade_evaluation: false
+  parallel_evaluations: 2
+
+prompt:
+  system_message: |
+    You are evolving Meridian's Stage-0 decentralized web search index in oracle1/candidate.py.
+    Only edit inside # EVOLVE-BLOCK-START / # EVOLVE-BLOCK-END markers.
+    Constraints:
+      1. NEVER access GroundTruthDocument labels (is_slop, archetype, topic_id, rare_tokens, relevance).
+      2. Preserve exact serialize() -> deserialize() round-trip reconstruction.
+      3. Optimize the Pareto frontier: bytes_per_page < 100, Recall@20 > 0.90,
+         slop_rejection_rate > 0.95, and small_site_discovery_rate > 0.50.

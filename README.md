@@ -13,26 +13,51 @@ Meridian is a research and engineering initiative to restore Tim Berners-Lee's o
 | **Tier 1: Full-Resolution Sharded Index** | 1B–10B MDL-pruned pages (~82 B/page index-only; ~200 B/page with dictionary-compressed title + gist) | **~82–200 GB** (1B pages) to **~820 GB–2 TB** (10B pages; ~2–5 TB passage-level) | Sharded across P2P swarm (10–50 GB/peer) or mirrored on a single 4 TB NVMe |
 | **Tier 2: Live Origin Content** | Full HTML / page bodies | **0 bytes in index** | Origin websites (parallel live fetch for top ~10–15 candidates at query time) |
 
+## Quickstart: Stage-0 Oracle #1
+
+```bash
+uv sync --python 3.12 --extra dev
+uv run pytest -v
+uv run python -m oracle1.evaluate --docs 4000 --queries 100 --json
+```
+
 ## Repository Structure
 
 ```text
 meridian/
 ├── .gitignore
 ├── README.md
-└── docs/
-    └── research/
-        ├── 01-architecture-meridian.md         # Five bottlenecks, MDL-Web compression, semantic DHT, crawling, epistemic ranking, defenses
-        └── 02-agent-harness-and-roadmap.md     # Oracle-first evolutionary research loop, spec-driven software factory, Stage-0 sprint
+├── pyproject.toml
+├── docs/
+│   ├── ledger/
+│   │   ├── README.md                         # Verified Ledger rules & schema (Cogentic pattern)
+│   │   └── verified_ledger.jsonl             # Append-only axioms, empirical baselines, dead ends
+│   └── research/
+│       ├── 01-architecture-meridian.md       # MDL-Web, semantic DHT, crawling, epistemic ranking, defenses
+│       └── 02-agent-harness-and-roadmap.md   # Cogentic/ShinkaEvolve/Harness² stack & Stage-0 roadmap
+├── harness/
+│   ├── README.md                             # Runbooks for Oracle #1, OpenEvolve, ShinkaEvolve, Harness²
+│   ├── openevolve_config.yaml                # OpenEvolve MAP-Elites config targeting oracle1/
+│   └── shinkaevolve_config.yaml              # ShinkaEvolve config targeting oracle1/
+└── oracle1/
+    ├── __init__.py
+    ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
+    ├── candidate.py                          # Evolvable Cell-Residual RaBitQ + Rare Filter + MDL Track A/B
+    ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator
+    └── tests/
+        └── test_oracle1.py                   # Isolation, serialization round-trip & evaluator tests
 ```
 
 - [Architecture & Protocol Research](docs/research/01-architecture-meridian.md)
 - [Agent Harness & Falsification Roadmap](docs/research/02-agent-harness-and-roadmap.md)
+- [Persistent Verified Ledger](docs/ledger/README.md)
+- [Evolutionary & Harness² Runbook](harness/README.md)
 
 ## Stage-0 Falsification Milestones
 
-Before building distributed networking or client UIs, Meridian starts with a 4-week **Stage-0 Falsification Sprint** on a fixed 10M-page corpus (5M real web/indie pages + 5M injected synthetic AI-slop/SEO clones) evaluated against deterministic oracles:
+Before building distributed networking or client UIs, Meridian starts with a 4-week **Stage-0 Falsification Sprint** scaling from our deterministic microcosm benchmark (`oracle1/`) to a fixed 10M-page corpus (5M real web/indie pages + 5M injected synthetic AI-slop/SEO clones) evaluated against deterministic oracles:
 
 - **Index Footprint:** `< 100 bytes/page` (index-only target ~82 B/page)
-- **Semantic & Rare-Token Retrieval:** `> 90% Recall@20`
+- **Retrieval Quality:** `> 90% Recall@20`
 - **AI-Slop Rejection:** `> 95%` suppression of synthetic SEO paraphrases and boilerplate clones
 - **Small-Site Cold-Start Discovery:** Verified surfacing of zero-backlink, high-information-gain primary sources via Track B (MDL Conditional Surprisal) + on-device local AI reranking
