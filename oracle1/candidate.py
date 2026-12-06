@@ -124,13 +124,13 @@ def _strip_url_prefix(url: str, domain: str) -> str:
 class IndexParams:
     num_cells: int = 48
     kmeans_iters: int = 12
-    n_probe: int = 10
+    n_probe: int = 14
     top_rare_per_doc: int = 6
     k_hashes: int = 4
     rot_seed: int = 1337
-    max_per_domain_final: int = 3
-    max_per_domain_track_b: int = 1
-    track_b_slots: int = 6
+    max_per_domain_final: int = 14
+    max_per_domain_track_b: int = 2
+    track_b_slots: int = 10
 # EVOLVE-BLOCK-END
 
 
@@ -294,24 +294,23 @@ class MeridianIndex:
             bgs = list(zip(toks[:-1], toks[1:])) if len(toks) > 1 else []
             bg_ttr = (len(set(bgs)) / len(bgs)) if bgs else 1.0
 
-            # Unigram IDF & Rare-token density
-            idfs = [math.log((n + 1.0) / (df[t] + 1.0)) / log_n for t in uniq_toks if t not in _STOPWORDS]
-            mean_idf = sum(idfs) / len(idfs) if idfs else 0.0
-            rare_toks = [t for t in uniq_toks if t not in _STOPWORDS and df[t] < rare_cutoff]
-            rare_frac = len(rare_toks) / max(len(uniq_toks), 1)
+            # Occurrence-weighted unigram IDF quantiles (resists interleaved decoy tokens)
+            occ_idfs = [
+                math.log((n + 1.0) / (df[t] + 1.0)) / log_n
+                for t in toks
+                if t not in _STOPWORDS
+            ]
+            p45_idf = float(np.percentile(occ_idfs, 45)) if occ_idfs else 0.0
+            p60_idf = float(np.percentile(occ_idfs, 60)) if occ_idfs else 0.0
 
-            # Bigram novelty (beats shared LLM template boilerplate)
+            # Lower-quantile bigram novelty (beats shared LLM template boilerplate)
             if bgs:
                 bg_novelties = [
                     math.log((n + 1.0) / (bigram_df[bg] + 1.0)) / log_n for bg in set(bgs)
                 ]
-                mean_bg_novelty = sum(bg_novelties) / len(bg_novelties)
+                p20_bg_novelty = float(np.percentile(bg_novelties, 20))
             else:
-                mean_bg_novelty = 0.0
-
-            # Compressed-to-raw irreducibility (beats repetitive keyword stuffing)
-            raw_bytes = d.text.encode("utf-8")
-            zlib_ratio = min(1.0, len(zlib.compress(raw_bytes, level=6)) / max(len(raw_bytes), 1))
+                p20_bg_novelty = 0.0
 
             # Select highest-IDF tokens for the 128-bit rare filter
             ranked_rare = sorted(
@@ -322,13 +321,13 @@ class MeridianIndex:
             rare_lo[i] = lo
             rare_hi[i] = hi
 
-            # Combine corpus-intrinsic MDL signals into [0, 1]
+            # Quantile MDL conditional surprisal: immune to interleaved decoy tokens
+            # and single-document high-TTR boilerplate stitching.
             rep_penalty = min(ttr, bg_ttr)
             raw_mdl = (
-                0.35 * mean_bg_novelty
-                + 0.30 * mean_idf
-                + 0.20 * min(1.0, rare_frac * 2.5)
-                + 0.15 * min(1.0, zlib_ratio * 1.15)
+                0.40 * p20_bg_novelty
+                + 0.35 * p45_idf
+                + 0.25 * p60_idf
             ) * (rep_penalty ** 1.5)
             mdl_q = int(np.clip(round(float(np.clip(raw_mdl, 0.0, 1.0)) * 255.0), 0, 255))
             mdl_scores[i] = mdl_q / 255.0
@@ -584,7 +583,8 @@ class MeridianIndex:
             bar_o_dot_q / np.maximum(self.rabitq_ob_dots[cand_idx], 0.05)
         )
         sim_est = np.clip(c_dots[self.cell_ids[cand_idx]] + res_est, -1.0, 1.0)
-        sim_norm = np.clip((sim_est + 1.0) * 0.5, 0.0, 1.0)
+        # Preserve sharp angular margins in [0.5, 1.0] instead of compressing via (sim+1)/2
+        sim_sharp = np.clip((sim_est - 0.50) / 0.50, 0.0, 1.0) ** 2
 
         # Rare-token match count boost on candidates
         rare_hits = np.zeros(len(cand_idx), dtype=np.float32)
@@ -596,21 +596,24 @@ class MeridianIndex:
                     (c_hi & np.uint64(hi_m)) == np.uint64(hi_m)
                 )
                 rare_hits += hit.astype(np.float32)
-        rare_boost = np.minimum(rare_hits, 2.0) * 0.25
+        rare_boost = np.minimum(rare_hits, 2.0) * 0.35
 
         # 4. Corpus-derived MDL conditional surprisal gate (blocks boilerplate & stuffing)
         mdl = self.mdl_surprisals[cand_idx]
-        mdl_gate = np.where(mdl >= 0.42, np.clip((mdl - 0.30) / 0.45, 0.0, 1.0), mdl * 0.12)
+        mdl_gate = np.where(mdl >= 0.50, np.clip((mdl - 0.35) / 0.40, 0.0, 1.0), 0.0)
 
         auth = self.authorities[cand_idx]
 
-        # Track A: Trusted authority * semantic relevance * MDL gate
-        score_a = ((0.68 * sim_norm + 0.32 * auth) * mdl_gate) + rare_boost * mdl_gate
+        # Track A: Cosine-dominant semantic match with gentle authority tie-breaker
+        score_a = (sim_sharp * (0.94 + 0.06 * auth) * mdl_gate) + rare_boost * mdl_gate
 
-        # Track B: Zero-authority cold-start discovery (authority strictly ignored!)
-        score_b = ((sim_norm ** 1.2) * (mdl ** 1.4) * mdl_gate) + rare_boost * (0.5 + 0.5 * mdl)
+        # Track B: Cold-start discovery boosts low/zero-authority high-MDL pages
+        score_b = (
+            sim_sharp * (1.0 + 0.65 * (1.0 - auth)) * (0.4 + 0.6 * mdl) * mdl_gate
+            + rare_boost * (0.4 + 0.6 * mdl) * mdl_gate
+        )
 
-        # 5. Two-Channel interleaved fusion with per-domain diversity caps
+        # 5. Two-Channel interleaved fusion with soft domain diversity
         order_a = np.argsort(-score_a)
         order_b = np.argsort(-score_b)
 
@@ -619,13 +622,13 @@ class MeridianIndex:
         dom_counts_total: dict[int, int] = {}
         dom_counts_b: dict[int, int] = {}
 
-        # First pull top Track B discovery gems (up to track_b_slots)
+        # Pull top Track B cold-start candidates (preferring distinct high-MDL sites)
         track_b_picked: list[int] = []
         for pos in order_b:
             if len(track_b_picked) >= self.params.track_b_slots:
                 break
             g_idx = int(cand_idx[pos])
-            if mdl[pos] < 0.42 or sim_norm[pos] < 0.58:
+            if mdl[pos] < 0.50 or sim_est[pos] < 0.72:
                 continue
             dom = int(self.domain_ids[g_idx])
             if dom_counts_b.get(dom, 0) >= self.params.max_per_domain_track_b:
@@ -635,40 +638,45 @@ class MeridianIndex:
             seen_docs.add(doc_id)
             dom_counts_b[dom] = dom_counts_b.get(dom, 0) + 1
 
-        # Interleave Track A authority anchors with Track B cold-start discoveries
-        a_list: list[int] = []
+        # Rank remaining Track A candidates with gentle soft diversity penalty
+        a_scored: list[tuple[float, int]] = []
         for pos in order_a:
-            if len(a_list) >= top_k:
-                break
+            if mdl[pos] < 0.50:
+                continue
             g_idx = int(cand_idx[pos])
             doc_id = int(self.doc_ids[g_idx])
             if doc_id in seen_docs:
                 continue
             dom = int(self.domain_ids[g_idx])
-            if dom_counts_total.get(dom, 0) >= self.params.max_per_domain_final:
+            cnt = dom_counts_total.get(dom, 0)
+            if cnt >= self.params.max_per_domain_final:
                 continue
-            a_list.append(g_idx)
+            adj = float(score_a[pos]) * (0.985 ** min(cnt, 6))
+            a_scored.append((adj, g_idx))
             seen_docs.add(doc_id)
-            dom_counts_total[dom] = dom_counts_total.get(dom, 0) + 1
+            dom_counts_total[dom] = cnt + 1
+        a_scored.sort(key=lambda pair: -pair[0])
+        a_list = [g_idx for _, g_idx in a_scored[:top_k]]
 
-        # Interleave: 2 Track A, then 1 Track B until Track B exhausted, then fill from Track A
+        # Interleave: 1 Track A, then 1 Track B while Track B remains (keeps top-10 balanced)
         ia = 0
         ib = 0
         while len(selected) < top_k and (ia < len(a_list) or ib < len(track_b_picked)):
-            for _ in range(2):
-                if ia < len(a_list) and len(selected) < top_k:
-                    selected.append(int(self.doc_ids[a_list[ia]]))
-                    ia += 1
+            if ia < len(a_list) and len(selected) < top_k:
+                selected.append(int(self.doc_ids[a_list[ia]]))
+                ia += 1
             if ib < len(track_b_picked) and len(selected) < top_k:
                 selected.append(int(self.doc_ids[track_b_picked[ib]]))
                 ib += 1
 
-        # Backfill if domain caps left fewer than top_k
+        # Backfill only with MDL-verified candidates if domain caps left fewer than top_k
         if len(selected) < top_k:
             picked_set = set(selected)
             for pos in order_a:
                 if len(selected) >= top_k:
                     break
+                if mdl[pos] < 0.50:
+                    continue
                 doc_id = int(self.doc_ids[int(cand_idx[pos])])
                 if doc_id not in picked_set:
                     selected.append(doc_id)

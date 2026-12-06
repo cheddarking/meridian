@@ -67,6 +67,17 @@ def test_evaluate_oracle_runs_cleanly_on_candidate_path() -> None:
     assert 0.0 <= metrics["slop_rejection_rate"] <= 1.0
     assert 0.0 <= metrics["small_site_discovery_rate"] <= 1.0
     assert metrics["p95_query_ms"] >= 0.0
+    assert set(metrics["recall_at_20_by_type"].keys()) == {
+        "cold_start_indie",
+        "conceptual",
+        "rare_exact",
+    }
+    assert set(metrics["ndcg_at_10_by_type"].keys()) == {
+        "cold_start_indie",
+        "conceptual",
+        "rare_exact",
+    }
+    assert isinstance(metrics["slop_leaks_by_archetype"], dict)
 
 
 def test_external_benchmark_loader_compatibility(tmp_path: Path) -> None:

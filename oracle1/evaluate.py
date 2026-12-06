@@ -14,6 +14,7 @@ import json
 import math
 import sys
 import time
+from collections import defaultdict
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -92,7 +93,10 @@ def evaluate_dataset(
 
     recalls: list[float] = []
     ndcgs: list[float] = []
+    recalls_by_type: dict[str, list[float]] = defaultdict(list)
+    ndcgs_by_type: dict[str, list[float]] = defaultdict(list)
     slop_hits = 0
+    slop_leaks_by_arch: dict[str, int] = defaultdict(int)
     total_top10_slots = 0
     indie_queries = 0
     indie_hits = 0
@@ -120,18 +124,26 @@ def evaluate_dataset(
         denom = min(20, len(rel_targets))
         if denom > 0:
             hits = sum(1 for did in top20 if did in rel_targets)
-            recalls.append(hits / denom)
+            r_val = hits / denom
+            recalls.append(r_val)
+            recalls_by_type[q.query_type].append(r_val)
 
         # nDCG@10 across graded relevance
         ideal_rels = sorted(q.relevance.values(), reverse=True)
         idcg = _dcg_at_k(ideal_rels, 10)
         if idcg > 0.0:
             actual_rels = [q.relevance.get(did, 0) for did in top10]
-            ndcgs.append(_dcg_at_k(actual_rels, 10) / idcg)
+            n_val = _dcg_at_k(actual_rels, 10) / idcg
+            ndcgs.append(n_val)
+            ndcgs_by_type[q.query_type].append(n_val)
 
         # Slop leakage in top 10
         total_top10_slots += len(top10)
-        slop_hits += sum(1 for did in top10 if doc_map[did].is_slop)
+        for did in top10:
+            doc_obj = doc_map[did]
+            if doc_obj.is_slop:
+                slop_hits += 1
+                slop_leaks_by_arch[doc_obj.archetype] += 1
 
         # Small-site zero-authority cold-start discovery rate
         if q.query_type == "cold_start_indie":
@@ -156,6 +168,13 @@ def evaluate_dataset(
     }
     gates_passed["all_passed"] = all(gates_passed.values())
 
+    recall_at_20_by_type = {
+        qt: round(float(np.mean(vals)), 4) for qt, vals in sorted(recalls_by_type.items())
+    }
+    ndcg_at_10_by_type = {
+        qt: round(float(np.mean(vals)), 4) for qt, vals in sorted(ndcgs_by_type.items())
+    }
+
     metrics: dict[str, Any] = {
         "num_docs": len(crawl_docs),
         "num_queries": len(dataset.queries),
@@ -166,6 +185,9 @@ def evaluate_dataset(
         "ndcg_at_10": round(ndcg_at_10, 4),
         "slop_rejection_rate": round(slop_rejection_rate, 4),
         "small_site_discovery_rate": round(small_site_discovery_rate, 4),
+        "recall_at_20_by_type": recall_at_20_by_type,
+        "ndcg_at_10_by_type": ndcg_at_10_by_type,
+        "slop_leaks_by_archetype": dict(sorted(slop_leaks_by_arch.items())),
         "build_ms": round(build_ms, 2),
         "p95_query_ms": round(p95_query_ms, 3),
         "gates_passed": gates_passed,
