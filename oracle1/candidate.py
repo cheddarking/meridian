@@ -122,9 +122,9 @@ def _strip_url_prefix(url: str, domain: str) -> str:
 # EVOLVE-BLOCK-START
 @dataclass
 class IndexParams:
-    num_cells: int = 48
+    num_cells: int = 64
     kmeans_iters: int = 12
-    n_probe: int = 14
+    n_probe: int = 24
     top_rare_per_doc: int = 6
     k_hashes: int = 4
     rot_seed: int = 1337
@@ -257,17 +257,43 @@ class MeridianIndex:
             / 255.0
         ) * 2.0
 
-        # 4. Corpus-wide token & bigram statistics (strictly from doc.text — zero labels)
+        # 4. Corpus-wide token, bigram, and cross-cell dispersion stats (zero labels)
+        from collections import defaultdict
+
+        from oracle1.lm_prior import compute_lm_surprisal_features, should_use_lm_prior
+
+        def _rank_norm(vals: np.ndarray) -> np.ndarray:
+            if len(vals) <= 1:
+                return np.ones_like(vals, dtype=np.float32)
+            order = np.argsort(vals, kind="mergesort")
+            out = np.empty(len(vals), dtype=np.float32)
+            out[order] = np.linspace(0.0, 1.0, len(vals), dtype=np.float32)
+            return out
+
         doc_tokens: list[list[str]] = []
+        win_tokens: list[list[str]] = []
         df: Counter[str] = Counter()
         bigram_df: Counter[tuple[str, str]] = Counter()
-        for d in docs:
+        bg_cells: dict[tuple[str, str], set[int]] = defaultdict(set)
+
+        for i, d in enumerate(docs):
             toks = _tokenize(d.text)
             doc_tokens.append(toks)
             df.update(set(toks))
             if len(toks) > 1:
                 bgs = set(zip(toks[:-1], toks[1:]))
                 bigram_df.update(bgs)
+
+            # Equal-length capped window of content tokens for length-invariant dispersion
+            w_toks = [t for t in toks[:90] if t not in _STOPWORDS and len(t) >= 3]
+            win_tokens.append(w_toks)
+            cid = int(cell_ids[i])
+            if len(w_toks) > 1:
+                for bg in set(zip(w_toks[:-1], w_toks[1:])):
+                    bg_cells[bg].add(cid)
+
+        bg_disp_counts = {bg: len(cset) for bg, cset in bg_cells.items()}
+        disp_cutoff = max(4, num_cells // 12)
 
         rare_cutoff = max(6, int(0.004 * n))
         common_tokens = [
@@ -277,16 +303,40 @@ class MeridianIndex:
             sorted({_token_hash32(t) for t in common_tokens}), dtype=np.uint32
         )
 
-        # 5. IDF-gated rare-token filters + MDL Conditional Surprisal score
+        # 5. Semantic-Cell local NN-redundancy (pure vector originality inside cell)
+        nn10_sim = np.zeros(n, dtype=np.float32)
+        for cid in range(num_cells):
+            members = np.flatnonzero(cell_ids == cid)
+            m_len = len(members)
+            if m_len <= 1:
+                continue
+            c_embs = embs[members]
+            sim_mat = c_embs @ c_embs.T
+            np.fill_diagonal(sim_mat, -1.0)
+            k_nn = min(10, m_len - 1)
+            part = np.partition(sim_mat, -k_nn, axis=1)[:, -k_nn:]
+            nn10_sim[members] = np.mean(part, axis=1).astype(np.float32)
+
+        # 6. IDF-gated rare-token filters + length-invariant MDL Conditional Surprisal
         rare_lo = np.zeros(n, dtype=np.uint64)
         rare_hi = np.zeros(n, dtype=np.uint64)
         mdl_scores = np.zeros(n, dtype=np.float32)
 
+        raw_texts = [d.text for d in docs]
+        sample_words = [len(t.split()) for t in raw_texts[: min(n, 500)]]
+        is_long_prose = float(np.median(sample_words)) >= 70.0 if sample_words else False
+        use_lm = should_use_lm_prior(raw_texts)
+        lm_feats = compute_lm_surprisal_features(raw_texts) if use_lm else None
+
+        filler_bg_arr = np.zeros(n, dtype=np.float32)
+        mean_bg_disp_arr = np.zeros(n, dtype=np.float32)
+        rep_penalty_arr = np.ones(n, dtype=np.float32)
+        synth_mdl_arr = np.zeros(n, dtype=np.float32)
+
         log_n = math.log1p(n)
-        for i, d in enumerate(docs):
+        for i in range(n):
             toks = doc_tokens[i]
             if not toks:
-                mdl_scores[i] = 0.0
                 continue
 
             uniq_toks = set(toks)
@@ -294,25 +344,7 @@ class MeridianIndex:
             bgs = list(zip(toks[:-1], toks[1:])) if len(toks) > 1 else []
             bg_ttr = (len(set(bgs)) / len(bgs)) if bgs else 1.0
 
-            # Occurrence-weighted unigram IDF quantiles (resists interleaved decoy tokens)
-            occ_idfs = [
-                math.log((n + 1.0) / (df[t] + 1.0)) / log_n
-                for t in toks
-                if t not in _STOPWORDS
-            ]
-            p45_idf = float(np.percentile(occ_idfs, 45)) if occ_idfs else 0.0
-            p60_idf = float(np.percentile(occ_idfs, 60)) if occ_idfs else 0.0
-
-            # Lower-quantile bigram novelty (beats shared LLM template boilerplate)
-            if bgs:
-                bg_novelties = [
-                    math.log((n + 1.0) / (bigram_df[bg] + 1.0)) / log_n for bg in set(bgs)
-                ]
-                p20_bg_novelty = float(np.percentile(bg_novelties, 20))
-            else:
-                p20_bg_novelty = 0.0
-
-            # Select highest-IDF tokens for the 128-bit rare filter
+            # Select highest-IDF tokens from full passage for the 128-bit rare filter
             ranked_rare = sorted(
                 (t for t in uniq_toks if t not in _STOPWORDS and df[t] < rare_cutoff),
                 key=lambda t: (df[t], t),
@@ -321,16 +353,70 @@ class MeridianIndex:
             rare_lo[i] = lo
             rare_hi[i] = hi
 
-            # Quantile MDL conditional surprisal: immune to interleaved decoy tokens
-            # and single-document high-TTR boilerplate stitching.
-            rep_penalty = min(ttr, bg_ttr)
-            raw_mdl = (
-                0.40 * p20_bg_novelty
-                + 0.35 * p45_idf
-                + 0.25 * p60_idf
-            ) * (rep_penalty ** 1.5)
-            mdl_q = int(np.clip(round(float(np.clip(raw_mdl, 0.0, 1.0)) * 255.0), 0, 255))
-            mdl_scores[i] = mdl_q / 255.0
+            # Equal-length window metrics for prose anti-slop
+            w_toks = win_tokens[i]
+            w_bgs = list(zip(w_toks[:-1], w_toks[1:])) if len(w_toks) > 1 else []
+            w_ttr = (len(set(w_toks)) / len(w_toks)) if w_toks else ttr
+            w_bg_ttr = (len(set(w_bgs)) / len(w_bgs)) if w_bgs else bg_ttr
+            rep_penalty_arr[i] = min(w_ttr, w_bg_ttr) if is_long_prose else min(ttr, bg_ttr)
+
+            if w_bgs:
+                filler_cnt = sum(1 for bg in w_bgs if bg_disp_counts.get(bg, 0) >= disp_cutoff)
+                filler_bg_arr[i] = filler_cnt / len(w_bgs)
+                mean_bg_disp_arr[i] = sum(bg_disp_counts.get(bg, 1) for bg in w_bgs) / len(w_bgs)
+            else:
+                filler_bg_arr[i] = 1.0
+                mean_bg_disp_arr[i] = float(num_cells)
+
+            if not is_long_prose:
+                occ_idfs = [
+                    math.log((n + 1.0) / (df[t] + 1.0)) / log_n
+                    for t in toks
+                    if t not in _STOPWORDS
+                ]
+                p45_idf = float(np.percentile(occ_idfs, 45)) if occ_idfs else 0.0
+                p60_idf = float(np.percentile(occ_idfs, 60)) if occ_idfs else 0.0
+                if bgs:
+                    bg_novelties = [
+                        math.log((n + 1.0) / (bigram_df[bg] + 1.0)) / log_n for bg in set(bgs)
+                    ]
+                    p20_bg_novelty = float(np.percentile(bg_novelties, 20))
+                else:
+                    p20_bg_novelty = 0.0
+                synth_mdl_arr[i] = (
+                    0.40 * p20_bg_novelty + 0.35 * p45_idf + 0.25 * p60_idf
+                ) * (rep_penalty_arr[i] ** 1.5)
+
+        if is_long_prose:
+            r_neg_filler = _rank_norm(-filler_bg_arr)
+            r_neg_disp = _rank_norm(-mean_bg_disp_arr)
+            r_neg_nn10 = _rank_norm(-nn10_sim)
+            if lm_feats is not None:
+                r_p90 = _rank_norm(lm_feats["p90_nll"])
+                r_std = _rank_norm(lm_feats["std_nll"])
+                r_ratio = _rank_norm(lm_feats["nll_over_ent"])
+                raw_mdl_arr = (
+                    0.30 * r_neg_nn10
+                    + 0.20 * r_std
+                    + 0.16 * r_p90
+                    + 0.10 * r_ratio
+                    + 0.12 * r_neg_filler
+                    + 0.12 * r_neg_disp
+                )
+            else:
+                raw_mdl_arr = 0.33 * r_neg_filler + 0.30 * r_neg_disp + 0.37 * r_neg_nn10
+
+            coh_guard = np.where(
+                (rep_penalty_arr >= 0.56) & (filler_bg_arr <= 0.28),
+                1.0,
+                0.05,
+            )
+            raw_mdl_arr = raw_mdl_arr * coh_guard
+        else:
+            raw_mdl_arr = synth_mdl_arr
+
+        mdl_q = np.clip(np.round(np.clip(raw_mdl_arr, 0.0, 1.0) * 255.0), 0, 255).astype(np.uint8)
+        mdl_scores = (mdl_q.astype(np.float32) / 255.0).astype(np.float32)
 
         # 6. Domain dictionary + stripped URL paths
         domain_map: dict[str, int] = {}
@@ -551,7 +637,9 @@ class MeridianIndex:
         rare_q_tokens = [
             t.lower()
             for t in query_tokens
-            if t.lower() not in _STOPWORDS and _token_hash32(t.lower()) not in self._common_hash_set
+            if len(t) >= 3
+            and t.lower() not in _STOPWORDS
+            and _token_hash32(t.lower()) not in self._common_hash_set
         ]
         rare_masks: list[tuple[int, int]] = []
         if rare_q_tokens:
@@ -583,10 +671,12 @@ class MeridianIndex:
             bar_o_dot_q / np.maximum(self.rabitq_ob_dots[cand_idx], 0.05)
         )
         sim_est = np.clip(c_dots[self.cell_ids[cand_idx]] + res_est, -1.0, 1.0)
-        # Preserve sharp angular margins in [0.5, 1.0] instead of compressing via (sim+1)/2
-        sim_sharp = np.clip((sim_est - 0.50) / 0.50, 0.0, 1.0) ** 2
+        # Scale-invariant relative angular margins (works across synthetic and real embeddings)
+        sim_max = float(np.max(sim_est))
+        sim_floor = max(0.0, sim_max - 0.35)
+        sim_sharp = np.clip((sim_est - sim_floor) / max(sim_max - sim_floor, 1e-4), 0.0, 1.0) ** 2
 
-        # Rare-token match count boost on candidates
+        # Rare-token match count boost gated by semantic proximity (blocks Bloom FPs)
         rare_hits = np.zeros(len(cand_idx), dtype=np.float32)
         if rare_masks:
             c_lo = self.rare_lo[cand_idx]
@@ -596,21 +686,38 @@ class MeridianIndex:
                     (c_hi & np.uint64(hi_m)) == np.uint64(hi_m)
                 )
                 rare_hits += hit.astype(np.float32)
-        rare_boost = np.minimum(rare_hits, 2.0) * 0.35
 
-        # 4. Corpus-derived MDL conditional surprisal gate (blocks boilerplate & stuffing)
+        # 4. Corpus-adaptive MDL conditional surprisal gate (blocks boilerplate & stuffing)
+        mdl_cut = getattr(self, "_cached_mdl_cut", None)
+        if mdl_cut is None:
+            p55 = float(np.percentile(self.mdl_surprisals, 55))
+            p85 = float(np.percentile(self.mdl_surprisals, 85))
+            if (p85 - p55) > 0.28:
+                mdl_cut = 0.50
+            else:
+                mdl_cut = float(np.clip(p55, 0.45, 0.54))
+            self._cached_mdl_cut = mdl_cut
+
         mdl = self.mdl_surprisals[cand_idx]
-        mdl_gate = np.where(mdl >= 0.50, np.clip((mdl - 0.35) / 0.40, 0.0, 1.0), 0.0)
+        mdl_gate = np.where(
+            mdl >= mdl_cut,
+            np.clip((mdl - 0.25) / 0.55, 0.0, 1.0) ** 2.5,
+            0.0,
+        )
+
+        sim_guard = np.clip((sim_est - max(0.28, sim_max - 0.38)) / 0.22, 0.0, 1.0)
+        rare_mdl_mult = np.where(mdl >= mdl_cut, 0.60 + 0.40 * mdl, 0.0)
+        rare_term = np.minimum(rare_hits, 2.0) * 0.90 * sim_guard * rare_mdl_mult
 
         auth = self.authorities[cand_idx]
 
         # Track A: Cosine-dominant semantic match with gentle authority tie-breaker
-        score_a = (sim_sharp * (0.94 + 0.06 * auth) * mdl_gate) + rare_boost * mdl_gate
+        score_a = (sim_sharp * (0.94 + 0.06 * auth) * mdl_gate) + rare_term
 
         # Track B: Cold-start discovery boosts low/zero-authority high-MDL pages
         score_b = (
-            sim_sharp * (1.0 + 0.65 * (1.0 - auth)) * (0.4 + 0.6 * mdl) * mdl_gate
-            + rare_boost * (0.4 + 0.6 * mdl) * mdl_gate
+            sim_sharp * (1.0 + 0.65 * (1.0 - auth)) * (0.35 + 0.65 * mdl) * mdl_gate
+            + rare_term
         )
 
         # 5. Two-Channel interleaved fusion with soft domain diversity
@@ -624,11 +731,12 @@ class MeridianIndex:
 
         # Pull top Track B cold-start candidates (preferring distinct high-MDL sites)
         track_b_picked: list[int] = []
+        rel_sim_thresh = sim_max - 0.25
         for pos in order_b:
             if len(track_b_picked) >= self.params.track_b_slots:
                 break
             g_idx = int(cand_idx[pos])
-            if mdl[pos] < 0.50 or sim_est[pos] < 0.72:
+            if mdl[pos] < mdl_cut or (sim_est[pos] < rel_sim_thresh and rare_hits[pos] < 1.0):
                 continue
             dom = int(self.domain_ids[g_idx])
             if dom_counts_b.get(dom, 0) >= self.params.max_per_domain_track_b:
@@ -641,7 +749,7 @@ class MeridianIndex:
         # Rank remaining Track A candidates with gentle soft diversity penalty
         a_scored: list[tuple[float, int]] = []
         for pos in order_a:
-            if mdl[pos] < 0.50:
+            if mdl[pos] < mdl_cut:
                 continue
             g_idx = int(cand_idx[pos])
             doc_id = int(self.doc_ids[g_idx])
@@ -675,7 +783,7 @@ class MeridianIndex:
             for pos in order_a:
                 if len(selected) >= top_k:
                     break
-                if mdl[pos] < 0.50:
+                if mdl[pos] < mdl_cut:
                     continue
                 doc_id = int(self.doc_ids[int(cand_idx[pos])])
                 if doc_id not in picked_set:
