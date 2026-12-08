@@ -24,6 +24,8 @@ uv run python -m oracle1.evaluate --docs 4000 --queries 100 --json
 uv sync --python 3.12 --extra dev --extra scale
 uv run python scripts/build_real_corpus.py --output data/real_10k --docs 10000 --queries 100
 uv run python -m oracle1.evaluate --external data/real_10k --json
+uv run python -m oracle1.evaluate --external data/real_10k --rerank --json
+uv run python -m oracle1.redteam --real-prompt-injection data/real_10k --json
 ```
 
 ## Repository Structure
@@ -50,12 +52,16 @@ meridian/
 │   ├── __init__.py
 │   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
 │   ├── candidate.py                          # Evolvable Cell-Residual RaBitQ + Rare Filter + MDL Track A/B
-│   ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator
-│   ├── redteam.py                            # Adversarial slop evasion suite (RT-001, RT-002)
+│   ├── lm_prior.py                           # Optional build-time frozen small-LM surprisal prior
+│   ├── reranker.py                           # Layer-4 Engine 3 live on-device epistemic reranker
+│   ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator (+ optional --rerank)
+│   ├── redteam.py                            # Adversarial slop & injection suite (RT-001, RT-002, RT-003)
 │   └── tests/
+│       ├── test_lm_prior.py                  # Offline tests for LM prior environment gating
 │       ├── test_oracle1.py                   # Isolation, serialization round-trip & evaluator tests
-│       ├── test_redteam.py                   # Frozen Red-Team regression tests
-│       └── test_real_corpus_builder.py       # Offline tests for real-web dataset builder helpers
+│       ├── test_real_corpus_builder.py       # Offline tests for real-web dataset builder helpers
+│       ├── test_redteam.py                   # Frozen Red-Team regression tests (RT-001..003)
+│       └── test_reranker.py                  # Offline tests for Engine 3 isolation & injection defense
 └── scripts/
     └── build_real_corpus.py                  # Stream FineWeb-Edu + Qwen slop + 256-d GPU embeddings
 ```

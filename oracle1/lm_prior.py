@@ -18,12 +18,13 @@ def should_use_lm_prior(texts: Sequence[str]) -> bool:
     """Decide whether to activate the GPU frozen-LM prior.
 
     Controlled by `MERIDIAN_LM_PRIOR`:
-      - `"off"`: always disabled (pure CPU statistics)
+      - `"off"` (default): disabled for fast CPU Tier-1 index construction;
+        neural epistemic inspection runs at query time in Engine 3 (`--rerank`).
       - `"on"`: force enabled (requires torch & transformers)
-      - `"auto"` (default): enabled when CUDA is available, corpus has >= 2000 docs,
+      - `"auto"`: opt-in mode enabling when CUDA is available, corpus has >= 2000 docs,
         and median word count is >= 70 words (real multi-sentence prose).
     """
-    mode = os.environ.get("MERIDIAN_LM_PRIOR", "auto").strip().lower()
+    mode = os.environ.get("MERIDIAN_LM_PRIOR", "off").strip().lower()
     if mode == "off":
         return False
     if mode == "on":

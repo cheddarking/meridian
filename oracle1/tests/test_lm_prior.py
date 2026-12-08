@@ -9,6 +9,9 @@ def test_should_use_lm_prior_env_overrides(monkeypatch) -> None:
     short_texts = ["short text"] * 10
     long_texts = [("word " * 80).strip()] * 2500
 
+    monkeypatch.delenv("MERIDIAN_LM_PRIOR", raising=False)
+    assert should_use_lm_prior(long_texts) is False
+
     monkeypatch.setenv("MERIDIAN_LM_PRIOR", "off")
     assert should_use_lm_prior(long_texts) is False
 

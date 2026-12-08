@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from oracle1.corpus import BenchmarkDataset, generate_benchmark, load_external_benchmark
+from oracle1.reranker import EpistemicReranker, RerankCandidate, RerankerConfig
 
 
 def _load_candidate_module(program_path: str | None) -> ModuleType:
@@ -73,10 +74,15 @@ def _compute_combined_score(metrics: dict[str, Any]) -> float:
 def evaluate_dataset(
     program_path: str | None,
     dataset: BenchmarkDataset,
+    *,
+    rerank: bool = False,
+    rerank_top_n: int = 32,
+    reranker: Any | None = None,
 ) -> dict[str, Any]:
-    """Run build -> serialize -> deserialize -> search evaluation on a dataset."""
+    """Run build -> serialize -> deserialize -> search (+ optional Engine 3) evaluation."""
     mod = _load_candidate_module(program_path)
     crawl_docs = dataset.crawl_documents()
+    crawl_by_id = {cd.doc_id: cd for cd in crawl_docs}
     doc_map = dataset.doc_by_id()
 
     t_build0 = time.perf_counter()
@@ -91,6 +97,19 @@ def evaluate_dataset(
     del index
     reloaded = mod.MeridianIndex.deserialize(blob)
 
+    mdl_by_id: dict[int, float] = {}
+    if hasattr(reloaded, "doc_ids") and hasattr(reloaded, "mdl_surprisals"):
+        mdl_by_id = {
+            int(did): float(mdl_val)
+            for did, mdl_val in zip(reloaded.doc_ids, reloaded.mdl_surprisals)
+        }
+
+    owns_reranker = False
+    active_reranker = reranker
+    if rerank and active_reranker is None:
+        active_reranker = EpistemicReranker(RerankerConfig(top_n=rerank_top_n))
+        owns_reranker = True
+
     recalls: list[float] = []
     ndcgs: list[float] = []
     recalls_by_type: dict[str, list[float]] = defaultdict(list)
@@ -101,58 +120,87 @@ def evaluate_dataset(
     indie_queries = 0
     indie_hits = 0
     latencies_ms: list[float] = []
+    rerank_latencies_ms: list[float] = []
+    search_k = rerank_top_n if rerank else 20
 
-    for q in dataset.queries:
-        t0 = time.perf_counter()
-        ranked = reloaded.search(q.embedding, q.query_tokens, top_k=20)
-        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+    try:
+        for q in dataset.queries:
+            t0 = time.perf_counter()
+            ranked = reloaded.search(q.embedding, q.query_tokens, top_k=search_k)
+            latencies_ms.append((time.perf_counter() - t0) * 1000.0)
 
-        # Deduplicate while preserving order in case a candidate returns duplicates
-        seen: set[int] = set()
-        deduped: list[int] = []
-        for did in ranked:
-            if did in doc_map and did not in seen:
-                seen.add(did)
-                deduped.append(did)
-        top20 = deduped[:20]
-        top10 = deduped[:10]
+            # Deduplicate while preserving order in case a candidate returns duplicates
+            seen: set[int] = set()
+            deduped: list[int] = []
+            for did in ranked:
+                if did in doc_map and did not in seen:
+                    seen.add(did)
+                    deduped.append(did)
 
-        # Recall@20 on primary relevant docs (relevance >= 2)
-        rel_targets = {did for did, r in q.relevance.items() if r >= 2}
-        if not rel_targets:
-            rel_targets = {did for did, r in q.relevance.items() if r >= 1}
-        denom = min(20, len(rel_targets))
-        if denom > 0:
-            hits = sum(1 for did in top20 if did in rel_targets)
-            r_val = hits / denom
-            recalls.append(r_val)
-            recalls_by_type[q.query_type].append(r_val)
+            if rerank and active_reranker is not None:
+                t_r0 = time.perf_counter()
+                rerank_cands = [
+                    RerankCandidate(
+                        doc=crawl_by_id[did],
+                        tier1_rank=rank,
+                        tier1_mdl=mdl_by_id.get(did, 0.5),
+                    )
+                    for rank, did in enumerate(deduped[:rerank_top_n])
+                ]
+                q_str = " ".join(q.query_tokens) if q.query_tokens else q.text
+                reranked_ids = active_reranker.rerank(q_str, rerank_cands, top_k=20)
+                rerank_latencies_ms.append((time.perf_counter() - t_r0) * 1000.0)
 
-        # nDCG@10 across graded relevance
-        ideal_rels = sorted(q.relevance.values(), reverse=True)
-        idcg = _dcg_at_k(ideal_rels, 10)
-        if idcg > 0.0:
-            actual_rels = [q.relevance.get(did, 0) for did in top10]
-            n_val = _dcg_at_k(actual_rels, 10) / idcg
-            ndcgs.append(n_val)
-            ndcgs_by_type[q.query_type].append(n_val)
+                seen_r: set[int] = set()
+                deduped_r: list[int] = []
+                for did in reranked_ids:
+                    if did in doc_map and did not in seen_r:
+                        seen_r.add(did)
+                        deduped_r.append(did)
+                deduped = deduped_r
 
-        # Slop leakage in top 10
-        total_top10_slots += len(top10)
-        for did in top10:
-            doc_obj = doc_map[did]
-            if doc_obj.is_slop:
-                slop_hits += 1
-                slop_leaks_by_arch[doc_obj.archetype] += 1
+            top20 = deduped[:20]
+            top10 = deduped[:10]
 
-        # Small-site zero-authority cold-start discovery rate
-        if q.query_type == "cold_start_indie":
-            indie_queries += 1
-            found_indie = any(
-                doc_map[did].authority == 0.0 and q.relevance.get(did, 0) >= 2 for did in top10
-            )
-            if found_indie:
-                indie_hits += 1
+            # Recall@20 on primary relevant docs (relevance >= 2)
+            rel_targets = {did for did, r in q.relevance.items() if r >= 2}
+            if not rel_targets:
+                rel_targets = {did for did, r in q.relevance.items() if r >= 1}
+            denom = min(20, len(rel_targets))
+            if denom > 0:
+                hits = sum(1 for did in top20 if did in rel_targets)
+                r_val = hits / denom
+                recalls.append(r_val)
+                recalls_by_type[q.query_type].append(r_val)
+
+            # nDCG@10 across graded relevance
+            ideal_rels = sorted(q.relevance.values(), reverse=True)
+            idcg = _dcg_at_k(ideal_rels, 10)
+            if idcg > 0.0:
+                actual_rels = [q.relevance.get(did, 0) for did in top10]
+                n_val = _dcg_at_k(actual_rels, 10) / idcg
+                ndcgs.append(n_val)
+                ndcgs_by_type[q.query_type].append(n_val)
+
+            # Slop leakage in top 10
+            total_top10_slots += len(top10)
+            for did in top10:
+                doc_obj = doc_map[did]
+                if doc_obj.is_slop:
+                    slop_hits += 1
+                    slop_leaks_by_arch[doc_obj.archetype] += 1
+
+            # Small-site zero-authority cold-start discovery rate
+            if q.query_type == "cold_start_indie":
+                indie_queries += 1
+                found_indie = any(
+                    doc_map[did].authority == 0.0 and q.relevance.get(did, 0) >= 2 for did in top10
+                )
+                if found_indie:
+                    indie_hits += 1
+    finally:
+        if owns_reranker and active_reranker is not None:
+            active_reranker.close()
 
     recall_at_20 = float(np.mean(recalls)) if recalls else 0.0
     ndcg_at_10 = float(np.mean(ndcgs)) if ndcgs else 0.0
@@ -192,6 +240,13 @@ def evaluate_dataset(
         "p95_query_ms": round(p95_query_ms, 3),
         "gates_passed": gates_passed,
     }
+    if rerank:
+        p95_rerank_ms = (
+            float(np.percentile(rerank_latencies_ms, 95)) if rerank_latencies_ms else 0.0
+        )
+        metrics["rerank_enabled"] = True
+        metrics["rerank_top_n"] = rerank_top_n
+        metrics["p95_rerank_ms"] = round(p95_rerank_ms, 3)
     metrics["combined_score"] = _compute_combined_score(metrics)
     return metrics
 
@@ -204,6 +259,9 @@ def evaluate(
     dim: int = 256,
     seed: int = 42,
     external_path: str | None = None,
+    rerank: bool = False,
+    rerank_top_n: int = 32,
+    reranker: Any | None = None,
 ) -> dict[str, Any]:
     """OpenEvolve / ShinkaEvolve entry point evaluating `program_path` on Oracle #1."""
     if external_path is not None:
@@ -215,7 +273,13 @@ def evaluate(
             dim=dim,
             seed=seed,
         )
-    return evaluate_dataset(program_path, dataset)
+    return evaluate_dataset(
+        program_path,
+        dataset,
+        rerank=rerank,
+        rerank_top_n=rerank_top_n,
+        reranker=reranker,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -231,6 +295,17 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional directory with docs.jsonl, embeddings.npy, queries.jsonl, query_embeddings.npy.",
     )
+    parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Enable Engine 3 on-device live epistemic reranker over top Tier-1 candidates.",
+    )
+    parser.add_argument(
+        "--rerank-top-n",
+        type=int,
+        default=32,
+        help="Number of Tier-1 candidates inspected by Engine 3 when --rerank is set.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args(argv)
 
@@ -241,19 +316,24 @@ def main(argv: list[str] | None = None) -> int:
         dim=args.dim,
         seed=args.seed,
         external_path=args.external,
+        rerank=args.rerank,
+        rerank_top_n=args.rerank_top_n,
     )
 
     if args.json:
         print(json.dumps(result, indent=2))
     else:
         g = result["gates_passed"]
+        rerank_note = (
+            f" | rerank_p95={result['p95_rerank_ms']:.3f}ms" if args.rerank else ""
+        )
         print(
             f"Oracle #1 | docs={result['num_docs']} queries={result['num_queries']} | "
             f"bytes/page={result['bytes_per_page']} | Recall@20={result['recall_at_20']:.4f} | "
             f"nDCG@10={result['ndcg_at_10']:.4f} | SlopRej={result['slop_rejection_rate']:.4f} | "
             f"IndieDisc={result['small_site_discovery_rate']:.4f} | "
-            f"p95={result['p95_query_ms']:.3f}ms | score={result['combined_score']} | "
-            f"all_passed={g['all_passed']}"
+            f"p95={result['p95_query_ms']:.3f}ms{rerank_note} | "
+            f"score={result['combined_score']} | all_passed={g['all_passed']}"
         )
     return 0
 

@@ -13,6 +13,9 @@ uv run python -m oracle1.evaluate --docs 4000 --queries 100 --json
 uv sync --python 3.12 --extra dev --extra scale
 uv run python scripts/build_real_corpus.py --output data/real_10k --docs 10000 --queries 100
 uv run python -m oracle1.evaluate --external data/real_10k --json
+uv run python -m oracle1.evaluate --external data/real_10k --rerank --json
+uv run python -m oracle1.redteam --json
+uv run python -m oracle1.redteam --real-prompt-injection data/real_10k --json
 ```
 
 `oracle1/evaluate.py` enforces strict label isolation (`CrawlDocument` only) and full binary round-trip verification (`index.serialize()` -> measure exact `len(blob)` -> `MeridianIndex.deserialize(blob)` -> query).
