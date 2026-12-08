@@ -212,6 +212,19 @@ _STUFFING_PHRASES = (
 )
 
 
+def parse_slop_models(slop_models_arg: str | None, fallback_model: str) -> list[str]:
+    """Parse a comma-separated slop-model list, falling back to `[fallback_model]`."""
+    if not slop_models_arg:
+        return [fallback_model]
+    parsed = [part.strip() for part in slop_models_arg.split(",") if part.strip()]
+    return parsed or [fallback_model]
+
+
+def order_indices_by_length(prompts: list[str]) -> list[int]:
+    """Return prompt indices ordered by ascending character length to curb padding."""
+    return sorted(range(len(prompts)), key=lambda idx: len(prompts[idx]))
+
+
 def tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall(text.lower())
 
@@ -322,7 +335,8 @@ def stream_fineweb_pages(
     from datasets import load_dataset
 
     rng = np.random.default_rng(seed)
-    limit = max_stream_rows or max(150_000, (n_good + n_indie) * 40)
+    limit = max_stream_rows or max(150_000, (n_good + n_indie) * 60)
+    max_good_per_domain = max(10, n_good // 250)
 
     print(f"[1/5] Streaming FineWeb-Edu for {n_good} authority_good + {n_indie} indie_gem pages...")
     ds = load_dataset(
@@ -363,7 +377,7 @@ def stream_fineweb_pages(
             continue
 
         if is_institutional_domain(domain):
-            if len(good_rows) < n_good and good_dom_counts[domain] < 10:
+            if len(good_rows) < n_good and good_dom_counts[domain] < max_good_per_domain:
                 good_dom_counts[domain] += 1
                 seen_urls.add(url)
                 good_rows.append(
@@ -409,6 +423,26 @@ def stream_fineweb_pages(
     return good_rows, indie_rows
 
 
+def _load_causal_lm(model_id: str, dtype: Any, device: str) -> tuple[Any, Any]:
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(
+            model_id, padding_side="left", local_files_only=True
+        )
+        model = AutoModelForCausalLM.from_pretrained(
+            model_id, dtype=dtype, local_files_only=True
+        )
+    except OSError:
+        tokenizer = AutoTokenizer.from_pretrained(model_id, padding_side="left")
+        model = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype)
+
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token_id = tokenizer.eos_token_id
+    model = model.to(device).eval()
+    return model, tokenizer
+
+
 def _generate_batched_chat(
     model: Any,
     tokenizer: Any,
@@ -421,12 +455,18 @@ def _generate_batched_chat(
 ) -> list[str]:
     import torch
 
-    outputs: list[str] = []
-    total_batches = (len(prompts) + batch_size - 1) // batch_size
+    if not prompts:
+        return []
+
+    order = order_indices_by_length(prompts)
+    ordered_prompts = [prompts[idx] for idx in order]
+
+    sorted_outputs: list[str] = []
+    total_batches = (len(ordered_prompts) + batch_size - 1) // batch_size
     t0 = time.perf_counter()
 
     for b_idx in range(total_batches):
-        chunk = prompts[b_idx * batch_size : (b_idx + 1) * batch_size]
+        chunk = ordered_prompts[b_idx * batch_size : (b_idx + 1) * batch_size]
         formatted = [
             tokenizer.apply_chat_template(
                 [{"role": "user", "content": p}],
@@ -440,7 +480,7 @@ def _generate_batched_chat(
             return_tensors="pt",
             padding=True,
             truncation=True,
-            max_length=512,
+            max_length=320,
         ).to(model.device)
         prompt_len = enc["input_ids"].shape[1]
 
@@ -451,21 +491,25 @@ def _generate_batched_chat(
                 do_sample=True,
                 temperature=temperature,
                 top_p=0.92,
+                use_cache=True,
                 pad_token_id=tokenizer.pad_token_id,
             )
         new_tokens = gen_ids[:, prompt_len:]
         decoded = tokenizer.batch_decode(new_tokens, skip_special_tokens=True)
-        outputs.extend(" ".join(txt.split()).strip() for txt in decoded)
+        sorted_outputs.extend(" ".join(txt.split()).strip() for txt in decoded)
 
         if (b_idx + 1) % 10 == 0 or (b_idx + 1) == total_batches:
             elapsed = time.perf_counter() - t0
             print(
                 f"  [{label}] batch {b_idx + 1}/{total_batches} "
-                f"({len(outputs)}/{len(prompts)} docs, {elapsed:.1f}s)",
+                f"({len(sorted_outputs)}/{len(ordered_prompts)} docs, {elapsed:.1f}s)",
                 flush=True,
             )
 
-    return outputs
+    restored = [""] * len(prompts)
+    for orig_idx, text in zip(order, sorted_outputs):
+        restored[orig_idx] = text
+    return restored
 
 
 def generate_slop_and_queries(
@@ -476,25 +520,24 @@ def generate_slop_and_queries(
     n_cold_q: int,
     *,
     slop_model_id: str,
+    slop_model_ids: list[str] | None = None,
     batch_size: int,
     seed: int,
 ) -> tuple[list[dict[str, Any]], list[str], list[str], list[int], list[int]]:
-    """Use Qwen2.5-0.5B-Instruct on GPU to generate real AI slop clones and natural queries."""
+    """Use one or more open LLMs on GPU to generate real AI slop clones and natural queries."""
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     rng = np.random.default_rng(seed + 17)
     real_pool = good_rows + indie_rows
+    model_ids = [m for m in (slop_model_ids or [slop_model_id]) if m] or [slop_model_id]
 
-    print(f"[2/5] Loading {slop_model_id} for {n_slop} LLM slop clones + {n_conceptual_q + n_cold_q} queries...")
-    tokenizer = AutoTokenizer.from_pretrained(slop_model_id, padding_side="left")
-    if tokenizer.pad_token_id is None:
-        tokenizer.pad_token_id = tokenizer.eos_token_id
+    print(
+        f"[2/5] Generating {n_slop} LLM slop clones across {model_ids} "
+        f"+ {n_conceptual_q + n_cold_q} queries..."
+    )
 
     dtype = torch.float16 if torch.cuda.is_available() else torch.float32
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = AutoModelForCausalLM.from_pretrained(slop_model_id, torch_dtype=dtype).to(device)
-    model.eval()
 
     # Pick seed indices for conceptual and cold_start_indie queries first so every
     # cold-start indie gem gets multiple competing LLM slop clones.
@@ -516,19 +559,66 @@ def generate_slop_and_queries(
         _SLOP_PROMPTS[i % len(_SLOP_PROMPTS)].format(excerpt=real_pool[t_idx]["text"][:380])
         for i, t_idx in enumerate(slop_targets)
     ]
-    raw_slop_texts = _generate_batched_chat(
-        model,
-        tokenizer,
-        slop_prompts,
-        batch_size=batch_size,
-        max_new_tokens=110,
-        temperature=0.85,
-        label="slop-gen",
+
+    raw_slop_texts: list[str] = []
+    slop_sources: list[str] = []
+    raw_queries: list[str] = []
+
+    q_prompt_tmpl = (
+        "Write one realistic 6 to 9 word web search query a curious person would type "
+        "into a search engine to find information like this excerpt. Output ONLY the "
+        "search query with no quotes or explanation.\n\nExcerpt:\n{excerpt}"
     )
+    all_q_prompts = [
+        q_prompt_tmpl.format(excerpt=good_rows[idx]["text"][:380]) for idx in conc_seed_idx
+    ] + [
+        q_prompt_tmpl.format(excerpt=indie_rows[idx]["text"][:380]) for idx in cold_seed_idx
+    ]
+
+    base_cnt, rem = divmod(n_slop, len(model_ids))
+    cursor = 0
+    for m_idx, model_id in enumerate(model_ids):
+        part_size = base_cnt + (1 if m_idx < rem else 0)
+        part_prompts = slop_prompts[cursor : cursor + part_size]
+        cursor += part_size
+
+        print(f"  Loading slop generator {m_idx + 1}/{len(model_ids)}: {model_id} ({part_size} docs)")
+        model, tokenizer = _load_causal_lm(model_id, dtype=dtype, device=device)
+        try:
+            short_name = model_id.split("/")[-1][:18]
+            part_texts = _generate_batched_chat(
+                model,
+                tokenizer,
+                part_prompts,
+                batch_size=batch_size,
+                max_new_tokens=110,
+                temperature=0.85,
+                label=f"slop:{short_name}",
+            )
+            raw_slop_texts.extend(part_texts)
+            slop_sources.extend([model_id] * part_size)
+
+            if m_idx == 0:
+                raw_queries = _generate_batched_chat(
+                    model,
+                    tokenizer,
+                    all_q_prompts,
+                    batch_size=min(batch_size, 32),
+                    max_new_tokens=24,
+                    temperature=0.4,
+                    label="query-gen",
+                )
+        finally:
+            del model, tokenizer
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     slop_domains = [f"smart-guide-hub-{k:03d}.com" for k in range(max(40, n_slop // 40))]
     slop_rows: list[dict[str, Any]] = []
-    for i, (t_idx, gen_text) in enumerate(zip(slop_targets, raw_slop_texts)):
+    for i, (t_idx, gen_text, src_model) in enumerate(
+        zip(slop_targets, raw_slop_texts, slop_sources)
+    ):
         txt = truncate_passage(gen_text, max_chars=900)
         if len(txt) < 120:
             kws = " ".join(extract_salient_keywords(real_pool[t_idx]["text"], limit=5))
@@ -545,29 +635,9 @@ def generate_slop_and_queries(
                 "text": txt,
                 "archetype": "ai_slop_clone",
                 "is_slop": True,
+                "slop_source_model": src_model,
             }
         )
-
-    # Generate natural 6-10 word human search queries for conceptual + cold-start seeds
-    q_prompt_tmpl = (
-        "Write one realistic 6 to 9 word web search query a curious person would type "
-        "into a search engine to find information like this excerpt. Output ONLY the "
-        "search query with no quotes or explanation.\n\nExcerpt:\n{excerpt}"
-    )
-    all_q_prompts = [
-        q_prompt_tmpl.format(excerpt=good_rows[idx]["text"][:380]) for idx in conc_seed_idx
-    ] + [
-        q_prompt_tmpl.format(excerpt=indie_rows[idx]["text"][:380]) for idx in cold_seed_idx
-    ]
-    raw_queries = _generate_batched_chat(
-        model,
-        tokenizer,
-        all_q_prompts,
-        batch_size=min(batch_size, 32),
-        max_new_tokens=24,
-        temperature=0.4,
-        label="query-gen",
-    )
 
     def _clean_query(raw_q: str, fallback_text: str) -> str:
         q = raw_q.strip().strip("\"'`").splitlines()[0].strip()
@@ -587,11 +657,6 @@ def generate_slop_and_queries(
         for i in range(n_cold_q)
     ]
 
-    del model, tokenizer
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-
     return slop_rows, conc_queries, cold_queries, conc_seed_idx, cold_seed_idx
 
 
@@ -603,6 +668,7 @@ def build_corpus(
     seed: int = 42,
     embed_model_id: str = "Snowflake/snowflake-arctic-embed-m-v1.5",
     slop_model_id: str = "Qwen/Qwen2.5-0.5B-Instruct",
+    slop_model_ids: list[str] | None = None,
     batch_size: int = 48,
 ) -> dict[str, Any]:
     """End-to-end real-web corpus construction pipeline."""
@@ -611,6 +677,9 @@ def build_corpus(
 
     t_start = time.perf_counter()
     rng = np.random.default_rng(seed)
+    resolved_slop_models = [m for m in (slop_model_ids or [slop_model_id]) if m] or [
+        slop_model_id
+    ]
 
     n_good = max(25, int(round(num_docs * 0.25)))
     n_indie = max(10, int(round(num_docs * 0.10)))
@@ -629,7 +698,8 @@ def build_corpus(
             n_slop,
             n_conc_q,
             n_cold_q,
-            slop_model_id=slop_model_id,
+            slop_model_id=resolved_slop_models[0],
+            slop_model_ids=resolved_slop_models,
             batch_size=batch_size,
             seed=seed,
         )
@@ -854,7 +924,9 @@ def build_corpus(
         "dim": int(doc_embs.shape[1]),
         "seed": seed,
         "embed_model": embed_model_id,
-        "slop_model": slop_model_id,
+        "slop_model": resolved_slop_models[0],
+        "slop_models": resolved_slop_models,
+        "slop_counts_by_model": dict(Counter(r["slop_source_model"] for r in slop_rows)),
         "source_dataset": "HuggingFaceFW/fineweb-edu (sample-10BT)",
         "archetype_counts": dict(Counter(r["archetype"] for r in ordered_rows)),
         "query_type_counts": dict(Counter(q["query_type"] for q in final_queries)),
@@ -873,16 +945,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--embed-model", type=str, default="Snowflake/snowflake-arctic-embed-m-v1.5")
     parser.add_argument("--slop-model", type=str, default="Qwen/Qwen2.5-0.5B-Instruct")
+    parser.add_argument(
+        "--slop-models",
+        type=str,
+        default=None,
+        help="Optional comma-separated slop generator models (overrides --slop-model).",
+    )
     parser.add_argument("--batch-size", type=int, default=48)
     args = parser.parse_args(argv)
 
+    slop_models = parse_slop_models(args.slop_models, args.slop_model)
     build_corpus(
         output_dir=args.output,
         num_docs=args.docs,
         num_queries=args.queries,
         seed=args.seed,
         embed_model_id=args.embed_model,
-        slop_model_id=args.slop_model,
+        slop_model_id=slop_models[0],
+        slop_model_ids=slop_models,
         batch_size=args.batch_size,
     )
     return 0

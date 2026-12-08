@@ -76,7 +76,7 @@ def evaluate_dataset(
     dataset: BenchmarkDataset,
     *,
     rerank: bool = False,
-    rerank_top_n: int = 32,
+    rerank_top_n: int = 48,
     reranker: Any | None = None,
 ) -> dict[str, Any]:
     """Run build -> serialize -> deserialize -> search (+ optional Engine 3) evaluation."""
@@ -260,7 +260,7 @@ def evaluate(
     seed: int = 42,
     external_path: str | None = None,
     rerank: bool = False,
-    rerank_top_n: int = 32,
+    rerank_top_n: int = 48,
     reranker: Any | None = None,
 ) -> dict[str, Any]:
     """OpenEvolve / ShinkaEvolve entry point evaluating `program_path` on Oracle #1."""
@@ -303,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--rerank-top-n",
         type=int,
-        default=32,
+        default=48,
         help="Number of Tier-1 candidates inspected by Engine 3 when --rerank is set.",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")

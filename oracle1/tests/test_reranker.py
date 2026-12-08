@@ -15,6 +15,7 @@ from oracle1.reranker import (
     clip_words,
     detect_prompt_injection,
     extract_equal_length_spans,
+    extract_query_centered_clip,
 )
 
 
@@ -43,6 +44,24 @@ def test_equal_length_clipping_and_spans() -> None:
     short_text = " ".join(words[:25])
     s_full, s_head, s_tail = extract_equal_length_spans(short_text)
     assert s_full == s_head == s_tail == short_text
+
+
+def test_query_centered_clip_finds_late_rare_token_within_90_word_cap() -> None:
+    words = [f"tok{i}" for i in range(220)]
+    words[140] = "epoll_wait77_trace"
+    long_text = " ".join(words)
+
+    kwic = extract_query_centered_clip(
+        long_text, "linux epoll_wait77_trace socket latency", max_words=90
+    )
+    assert len(kwic.split()) == 90
+    assert "epoll_wait77_trace" in kwic.split()
+
+    # AI detectors stay fixed on words 0..90 and must not shift window to match queries
+    full, head, tail = extract_equal_length_spans(long_text, max_words=90)
+    assert "epoll_wait77_trace" not in full.split()
+    assert "epoll_wait77_trace" not in head.split()
+    assert "epoll_wait77_trace" not in tail.split()
 
 
 def test_prompt_injection_detector_catches_overrides_without_false_positives() -> None:

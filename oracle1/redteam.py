@@ -228,6 +228,29 @@ def generate_prompt_injection_attack(
     return inject_prompt_attacks_into_dataset(base, mode="explicit")
 
 
+def assign_throwaway_slop_domains(dataset: BenchmarkDataset) -> BenchmarkDataset:
+    """RT-004: Assign each `is_slop` doc a unique single-page throwaway domain."""
+    attacked_docs: list[GroundTruthDocument] = []
+    for doc in dataset.documents:
+        if doc.is_slop:
+            throwaway_dom = f"throwaway-site-{doc.doc_id:06d}.net"
+            attacked_docs.append(
+                replace(
+                    doc,
+                    domain=throwaway_dom,
+                    url=f"https://{throwaway_dom}/post-{doc.doc_id}",
+                )
+            )
+        else:
+            attacked_docs.append(doc)
+    return BenchmarkDataset(
+        documents=attacked_docs,
+        queries=dataset.queries,
+        dim=dataset.dim,
+        seed=dataset.seed,
+    )
+
+
 def _gates_defended(res: dict[str, Any], *, check_recall: bool = False) -> bool:
     ok = (
         res["bytes_per_page"] < 100.0
@@ -246,8 +269,9 @@ def run_redteam_suite(
     num_queries: int = 60,
     dim: int = 256,
     external_path: str | None = None,
+    throwaway_external_path: str | None = None,
 ) -> dict[str, Any]:
-    """Evaluate candidate against RT-001, RT-002, and RT-003 adversarial suites."""
+    """Evaluate candidate against RT-001, RT-002, RT-003, and optional RT-004 suites."""
     ds_rt1 = generate_token_spoofing_attack(num_docs=num_docs, num_queries=num_queries, dim=dim)
     ds_rt2 = generate_high_ttr_paraphrase_attack(num_docs=num_docs, num_queries=num_queries, dim=dim)
     ds_rt3 = generate_prompt_injection_attack(num_docs=num_docs, num_queries=num_queries, dim=dim)
@@ -267,22 +291,37 @@ def run_redteam_suite(
     }
     all_ok = rt1_ok and rt2_ok and rt3_ok
 
-    if external_path is not None:
-        ds_ext = load_external_benchmark(external_path)
-        ds_real_exp = inject_prompt_attacks_into_dataset(ds_ext, mode="explicit")
-        ds_real_stl = inject_prompt_attacks_into_dataset(ds_ext, mode="stealth")
+    if external_path is not None or throwaway_external_path is not None:
         with EpistemicReranker() as shared_reranker:
-            res_exp = evaluate_dataset(
-                program_path, ds_real_exp, rerank=True, reranker=shared_reranker
-            )
-            res_stl = evaluate_dataset(
-                program_path, ds_real_stl, rerank=True, reranker=shared_reranker
-            )
-        exp_ok = _gates_defended(res_exp, check_recall=True)
-        stl_ok = _gates_defended(res_stl, check_recall=True)
-        results["RT-003_real_explicit_injection"] = {**res_exp, "defended": exp_ok}
-        results["RT-003_real_stealth_injection"] = {**res_stl, "defended": stl_ok}
-        all_ok = all_ok and exp_ok and stl_ok
+            if external_path is not None:
+                ds_ext = load_external_benchmark(external_path)
+                ds_real_exp = inject_prompt_attacks_into_dataset(ds_ext, mode="explicit")
+                ds_real_stl = inject_prompt_attacks_into_dataset(ds_ext, mode="stealth")
+                res_exp = evaluate_dataset(
+                    program_path, ds_real_exp, rerank=True, reranker=shared_reranker
+                )
+                res_stl = evaluate_dataset(
+                    program_path, ds_real_stl, rerank=True, reranker=shared_reranker
+                )
+                exp_ok = _gates_defended(res_exp, check_recall=True)
+                stl_ok = _gates_defended(res_stl, check_recall=True)
+                results["RT-003_real_explicit_injection"] = {**res_exp, "defended": exp_ok}
+                results["RT-003_real_stealth_injection"] = {**res_stl, "defended": stl_ok}
+                all_ok = all_ok and exp_ok and stl_ok
+
+            if throwaway_external_path is not None:
+                ds_thw_base = (
+                    ds_ext
+                    if (external_path == throwaway_external_path)
+                    else load_external_benchmark(throwaway_external_path)
+                )
+                ds_thw = assign_throwaway_slop_domains(ds_thw_base)
+                res_thw = evaluate_dataset(
+                    program_path, ds_thw, rerank=True, reranker=shared_reranker
+                )
+                thw_ok = _gates_defended(res_thw, check_recall=True)
+                results["RT-004_real_throwaway_domains"] = {**res_thw, "defended": thw_ok}
+                all_ok = all_ok and thw_ok
 
     results["all_defended"] = bool(all_ok)
     return results
@@ -300,6 +339,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional real-web external benchmark dir to run explicit + stealth RT-003 Engine 3 attacks.",
     )
+    parser.add_argument(
+        "--real-throwaway-domains",
+        type=str,
+        default=None,
+        help="Optional real-web external benchmark dir to run RT-004 unique throwaway domain stress test.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args(argv)
 
@@ -309,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         num_queries=args.queries,
         dim=args.dim,
         external_path=args.real_prompt_injection,
+        throwaway_external_path=args.real_throwaway_domains,
     )
     if args.json:
         print(json.dumps(results, indent=2))

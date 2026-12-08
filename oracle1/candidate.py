@@ -125,12 +125,12 @@ class IndexParams:
     num_cells: int = 64
     kmeans_iters: int = 12
     n_probe: int = 24
-    top_rare_per_doc: int = 6
+    top_rare_per_doc: int = 10
     k_hashes: int = 4
     rot_seed: int = 1337
     max_per_domain_final: int = 14
     max_per_domain_track_b: int = 2
-    track_b_slots: int = 10
+    track_b_slots: int = 12
 # EVOLVE-BLOCK-END
 
 
@@ -204,18 +204,53 @@ class MeridianIndex:
         if dim % 8 != 0:
             raise ValueError("dim must be divisible by 8 for byte-packed RaBitQ codes")
 
-        num_cells = min(params.num_cells, max(4, n // 12))
+        target_cells = min(256, max(params.num_cells, int(round(math.sqrt(n)))))
+        num_cells = min(target_cells, max(4, n // 12))
+        eff_n_probe = min(num_cells, max(params.n_probe, int(round(0.32 * num_cells))))
+        eff_params = IndexParams(
+            num_cells=num_cells,
+            kmeans_iters=params.kmeans_iters,
+            n_probe=eff_n_probe,
+            top_rare_per_doc=params.top_rare_per_doc,
+            k_hashes=params.k_hashes,
+            rot_seed=params.rot_seed,
+            max_per_domain_final=params.max_per_domain_final,
+            max_per_domain_track_b=params.max_per_domain_track_b,
+            track_b_slots=params.track_b_slots,
+        )
 
-        # 1. Stack normalized document embeddings
+        # 1. Domain dictionary + metadata tables (zero labels; needed before domain-EB MDL)
+        domain_map: dict[str, int] = {}
+        domains: list[str] = []
+        domain_ids = np.zeros(n, dtype=np.uint16)
+        url_paths: list[str] = []
+        doc_ids = np.zeros(n, dtype=np.uint32)
+        authorities = np.zeros(n, dtype=np.float32)
+
+        for i, d in enumerate(docs):
+            dom_idx = domain_map.get(d.domain)
+            if dom_idx is None:
+                dom_idx = len(domains)
+                if dom_idx >= 65535:
+                    raise ValueError("Exceeded uint16 distinct domain capacity (65535)")
+                domain_map[d.domain] = dom_idx
+                domains.append(d.domain)
+            domain_ids[i] = dom_idx
+            doc_ids[i] = d.doc_id
+            auth_q = int(np.clip(round(float(np.clip(d.authority, 0.0, 1.0)) * 255.0), 0, 255))
+            authorities[i] = auth_q / 255.0
+            url_paths.append(_strip_url_prefix(d.url, d.domain))
+
+        # 2. Stack normalized document embeddings
         embs = np.vstack([np.asarray(d.embedding, dtype=np.float32) for d in docs])
         norms = np.linalg.norm(embs, axis=1, keepdims=True)
         embs = embs / np.maximum(norms, 1e-12)
 
-        # 2. Spherical K-means for Semantic Cell centroids
-        rng = np.random.default_rng(params.rot_seed)
+        # 3. Spherical K-means for adaptive Semantic Cell centroids
+        rng = np.random.default_rng(eff_params.rot_seed)
         init_idx = rng.choice(n, size=num_cells, replace=False)
         centroids = embs[init_idx].copy()
-        for _ in range(params.kmeans_iters):
+        for _ in range(eff_params.kmeans_iters):
             sims = embs @ centroids.T
             assign = np.argmax(sims, axis=1)
             new_c = np.zeros_like(centroids)
@@ -237,8 +272,8 @@ class MeridianIndex:
 
         cell_ids = np.argmax(embs @ centroids_q.T, axis=1).astype(np.uint16)
 
-        # 3. Cell-Residual RaBitQ (256-bit rotated residual quantization)
-        rot = _orthogonal_rotation(dim, params.rot_seed)
+        # 4. Cell-Residual RaBitQ (256-bit rotated residual quantization)
+        rot = _orthogonal_rotation(dim, eff_params.rot_seed)
         residuals = embs - centroids_q[cell_ids]
         res_norms = np.linalg.norm(residuals, axis=1).astype(np.float32)
         res_unit = residuals / np.maximum(res_norms[:, None], 1e-12)
@@ -257,7 +292,7 @@ class MeridianIndex:
             / 255.0
         ) * 2.0
 
-        # 4. Corpus-wide token, bigram, and cross-cell dispersion stats (zero labels)
+        # 5. Corpus-wide token, bigram, and scale-invariant cross-cell dispersion stats
         from collections import defaultdict
 
         from oracle1.lm_prior import compute_lm_surprisal_features, should_use_lm_prior
@@ -274,6 +309,7 @@ class MeridianIndex:
         win_tokens: list[list[str]] = []
         df: Counter[str] = Counter()
         bigram_df: Counter[tuple[str, str]] = Counter()
+        win_bg_df: Counter[tuple[str, str]] = Counter()
         bg_cells: dict[tuple[str, str], set[int]] = defaultdict(set)
 
         for i, d in enumerate(docs):
@@ -289,13 +325,16 @@ class MeridianIndex:
             win_tokens.append(w_toks)
             cid = int(cell_ids[i])
             if len(w_toks) > 1:
-                for bg in set(zip(w_toks[:-1], w_toks[1:])):
+                w_bgs_set = set(zip(w_toks[:-1], w_toks[1:]))
+                win_bg_df.update(w_bgs_set)
+                for bg in w_bgs_set:
                     bg_cells[bg].add(cid)
 
         bg_disp_counts = {bg: len(cset) for bg, cset in bg_cells.items()}
-        disp_cutoff = max(4, num_cells // 12)
+        df_disp_cut = max(6, int(0.0008 * n))
+        cell_disp_cut = max(4, int(0.10 * num_cells))
 
-        rare_cutoff = max(6, int(0.004 * n))
+        rare_cutoff = min(40, max(6, int(0.004 * n)))
         common_tokens = [
             tok for tok, cnt in df.items() if cnt >= rare_cutoff and tok not in _STOPWORDS
         ]
@@ -303,7 +342,7 @@ class MeridianIndex:
             sorted({_token_hash32(t) for t in common_tokens}), dtype=np.uint32
         )
 
-        # 5. Semantic-Cell local NN-redundancy (pure vector originality inside cell)
+        # 6. Semantic-Cell local NN-redundancy (pure vector originality inside cell)
         nn10_sim = np.zeros(n, dtype=np.float32)
         for cid in range(num_cells):
             members = np.flatnonzero(cell_ids == cid)
@@ -317,7 +356,7 @@ class MeridianIndex:
             part = np.partition(sim_mat, -k_nn, axis=1)[:, -k_nn:]
             nn10_sim[members] = np.mean(part, axis=1).astype(np.float32)
 
-        # 6. IDF-gated rare-token filters + length-invariant MDL Conditional Surprisal
+        # 7. IDF-gated rare-token filters + length-invariant MDL + domain-EB coherence
         rare_lo = np.zeros(n, dtype=np.uint64)
         rare_hi = np.zeros(n, dtype=np.uint64)
         mdl_scores = np.zeros(n, dtype=np.float32)
@@ -344,12 +383,12 @@ class MeridianIndex:
             bgs = list(zip(toks[:-1], toks[1:])) if len(toks) > 1 else []
             bg_ttr = (len(set(bgs)) / len(bgs)) if bgs else 1.0
 
-            # Select highest-IDF tokens from full passage for the 128-bit rare filter
+            # Prioritize longest highest-IDF tokens for the 128-bit rare filter
             ranked_rare = sorted(
                 (t for t in uniq_toks if t not in _STOPWORDS and df[t] < rare_cutoff),
-                key=lambda t: (df[t], t),
-            )[: params.top_rare_per_doc]
-            lo, hi = _encode_rare_filter(ranked_rare, k_hashes=params.k_hashes)
+                key=lambda t: (df[t], -len(t), t),
+            )[: eff_params.top_rare_per_doc]
+            lo, hi = _encode_rare_filter(ranked_rare, k_hashes=eff_params.k_hashes)
             rare_lo[i] = lo
             rare_hi[i] = hi
 
@@ -361,7 +400,12 @@ class MeridianIndex:
             rep_penalty_arr[i] = min(w_ttr, w_bg_ttr) if is_long_prose else min(ttr, bg_ttr)
 
             if w_bgs:
-                filler_cnt = sum(1 for bg in w_bgs if bg_disp_counts.get(bg, 0) >= disp_cutoff)
+                filler_cnt = sum(
+                    1
+                    for bg in w_bgs
+                    if win_bg_df.get(bg, 0) >= df_disp_cut
+                    and bg_disp_counts.get(bg, 0) >= cell_disp_cut
+                )
                 filler_bg_arr[i] = filler_cnt / len(w_bgs)
                 mean_bg_disp_arr[i] = sum(bg_disp_counts.get(bg, 1) for bg in w_bgs) / len(w_bgs)
             else:
@@ -406,41 +450,31 @@ class MeridianIndex:
             else:
                 raw_mdl_arr = 0.33 * r_neg_filler + 0.30 * r_neg_disp + 0.37 * r_neg_nn10
 
-            coh_guard = np.where(
-                (rep_penalty_arr >= 0.56) & (filler_bg_arr <= 0.28),
-                1.0,
-                0.05,
-            )
-            raw_mdl_arr = raw_mdl_arr * coh_guard
+            coh_guard = np.where(rep_penalty_arr >= 0.56, 1.0, 0.05)
+            page_mdl = raw_mdl_arr * coh_guard
+
+            # Leave-One-Out Empirical Bayes Domain-Level MDL Coherence (zero extra bytes)
+            dom_sum = np.zeros(len(domains), dtype=np.float64)
+            dom_cnt = np.zeros(len(domains), dtype=np.float64)
+            np.add.at(dom_sum, domain_ids, page_mdl)
+            np.add.at(dom_cnt, domain_ids, 1.0)
+            prior_strength = 3.0
+            dom_other_sum = dom_sum[domain_ids] - page_mdl
+            dom_other_cnt = np.maximum(dom_cnt[domain_ids] - 1.0, 0.0)
+            dom_prior = (
+                (dom_other_sum + prior_strength * page_mdl)
+                / (dom_other_cnt + prior_strength)
+            ).astype(np.float32)
+            raw_mdl_arr = (0.20 * page_mdl + 0.80 * dom_prior) * coh_guard
         else:
             raw_mdl_arr = synth_mdl_arr
 
         mdl_q = np.clip(np.round(np.clip(raw_mdl_arr, 0.0, 1.0) * 255.0), 0, 255).astype(np.uint8)
         mdl_scores = (mdl_q.astype(np.float32) / 255.0).astype(np.float32)
 
-        # 6. Domain dictionary + stripped URL paths
-        domain_map: dict[str, int] = {}
-        domains: list[str] = []
-        domain_ids = np.zeros(n, dtype=np.uint16)
-        url_paths: list[str] = []
-        doc_ids = np.zeros(n, dtype=np.uint32)
-        authorities = np.zeros(n, dtype=np.float32)
-
-        for i, d in enumerate(docs):
-            did = domain_map.get(d.domain)
-            if did is None:
-                did = len(domains)
-                domain_map[d.domain] = did
-                domains.append(d.domain)
-            domain_ids[i] = did
-            doc_ids[i] = d.doc_id
-            auth_q = int(np.clip(round(float(np.clip(d.authority, 0.0, 1.0)) * 255.0), 0, 255))
-            authorities[i] = auth_q / 255.0
-            url_paths.append(_strip_url_prefix(d.url, d.domain))
-
         return cls(
             dim=dim,
-            rot_seed=params.rot_seed,
+            rot_seed=eff_params.rot_seed,
             centroids=centroids_q,
             doc_ids=doc_ids,
             cell_ids=cell_ids,
@@ -455,7 +489,7 @@ class MeridianIndex:
             domains=domains,
             url_paths=url_paths,
             common_token_hashes=common_hashes,
-            params=params,
+            params=eff_params,
         )
     # EVOLVE-BLOCK-END
 
@@ -688,24 +722,32 @@ class MeridianIndex:
                 rare_hits += hit.astype(np.float32)
 
         # 4. Corpus-adaptive MDL conditional surprisal gate (blocks boilerplate & stuffing)
-        mdl_cut = getattr(self, "_cached_mdl_cut", None)
-        if mdl_cut is None:
+        regime = getattr(self, "_cached_mdl_regime", None)
+        if regime is None:
             p55 = float(np.percentile(self.mdl_surprisals, 55))
             p85 = float(np.percentile(self.mdl_surprisals, 85))
-            if (p85 - p55) > 0.28:
-                mdl_cut = 0.50
-            else:
-                mdl_cut = float(np.clip(p55, 0.45, 0.54))
-            self._cached_mdl_cut = mdl_cut
+            is_bimodal = (p55 < 0.42) and ((p85 - p55) > 0.36)
+            mdl_cut = 0.50 if is_bimodal else 0.35
+            regime = (is_bimodal, mdl_cut)
+            self._cached_mdl_regime = regime
+        is_bimodal, mdl_cut = regime
 
         mdl = self.mdl_surprisals[cand_idx]
-        mdl_gate = np.where(
-            mdl >= mdl_cut,
-            np.clip((mdl - 0.25) / 0.55, 0.0, 1.0) ** 2.5,
-            0.0,
-        )
+        if is_bimodal:
+            mdl_gate = np.where(
+                mdl >= mdl_cut,
+                np.clip((mdl - 0.25) / 0.55, 0.0, 1.0) ** 2.5,
+                0.0,
+            )
+            sim_guard = np.clip((sim_est - max(0.28, sim_max - 0.38)) / 0.22, 0.0, 1.0)
+        else:
+            mdl_gate = np.where(
+                mdl >= mdl_cut,
+                np.clip((mdl - 0.15) / 0.70, 0.15, 1.0) ** 0.80,
+                0.0,
+            )
+            sim_guard = np.clip((sim_est - max(0.24, sim_max - 0.42)) / 0.20, 0.0, 1.0)
 
-        sim_guard = np.clip((sim_est - max(0.28, sim_max - 0.38)) / 0.22, 0.0, 1.0)
         rare_mdl_mult = np.where(mdl >= mdl_cut, 0.60 + 0.40 * mdl, 0.0)
         rare_term = np.minimum(rare_hits, 2.0) * 0.90 * sim_guard * rare_mdl_mult
 

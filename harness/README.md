@@ -15,7 +15,12 @@ uv run python scripts/build_real_corpus.py --output data/real_10k --docs 10000 -
 uv run python -m oracle1.evaluate --external data/real_10k --json
 uv run python -m oracle1.evaluate --external data/real_10k --rerank --json
 uv run python -m oracle1.redteam --json
-uv run python -m oracle1.redteam --real-prompt-injection data/real_10k --json
+uv run python -m oracle1.redteam --real-prompt-injection data/real_10k --real-throwaway-domains data/real_10k --json
+
+# Scale to 50,000 real FineWeb-Edu pages + multi-family LLM slop (Qwen2.5-0.5B + SmolLM2-360M)
+uv run python scripts/build_real_corpus.py --output data/real_50k --docs 50000 --queries 200 --batch-size 256 --slop-models "Qwen/Qwen2.5-0.5B-Instruct,HuggingFaceTB/SmolLM2-360M-Instruct"
+uv run python -m oracle1.evaluate --external data/real_50k --rerank --json
+uv run python -m oracle1.redteam --real-prompt-injection data/real_50k --json
 ```
 
 `oracle1/evaluate.py` enforces strict label isolation (`CrawlDocument` only) and full binary round-trip verification (`index.serialize()` -> measure exact `len(blob)` -> `MeridianIndex.deserialize(blob)` -> query).

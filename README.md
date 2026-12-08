@@ -25,7 +25,12 @@ uv sync --python 3.12 --extra dev --extra scale
 uv run python scripts/build_real_corpus.py --output data/real_10k --docs 10000 --queries 100
 uv run python -m oracle1.evaluate --external data/real_10k --json
 uv run python -m oracle1.evaluate --external data/real_10k --rerank --json
-uv run python -m oracle1.redteam --real-prompt-injection data/real_10k --json
+uv run python -m oracle1.redteam --real-prompt-injection data/real_10k --real-throwaway-domains data/real_10k --json
+
+# Scale benchmark: 50,000 real web pages + multi-family LLM slop (Qwen2.5-0.5B + SmolLM2-360M)
+uv run python scripts/build_real_corpus.py --output data/real_50k --docs 50000 --queries 200 --batch-size 256 --slop-models "Qwen/Qwen2.5-0.5B-Instruct,HuggingFaceTB/SmolLM2-360M-Instruct"
+uv run python -m oracle1.evaluate --external data/real_50k --rerank --json
+uv run python -m oracle1.redteam --real-prompt-injection data/real_50k --json
 ```
 
 ## Repository Structure
@@ -55,15 +60,15 @@ meridian/
 │   ├── lm_prior.py                           # Optional build-time frozen small-LM surprisal prior
 │   ├── reranker.py                           # Layer-4 Engine 3 live on-device epistemic reranker
 │   ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator (+ optional --rerank)
-│   ├── redteam.py                            # Adversarial slop & injection suite (RT-001, RT-002, RT-003)
+│   ├── redteam.py                            # Adversarial slop & injection suite (RT-001..004)
 │   └── tests/
 │       ├── test_lm_prior.py                  # Offline tests for LM prior environment gating
 │       ├── test_oracle1.py                   # Isolation, serialization round-trip & evaluator tests
 │       ├── test_real_corpus_builder.py       # Offline tests for real-web dataset builder helpers
-│       ├── test_redteam.py                   # Frozen Red-Team regression tests (RT-001..003)
+│       ├── test_redteam.py                   # Frozen Red-Team regression tests (RT-001..004)
 │       └── test_reranker.py                  # Offline tests for Engine 3 isolation & injection defense
 └── scripts/
-    └── build_real_corpus.py                  # Stream FineWeb-Edu + Qwen slop + 256-d GPU embeddings
+    └── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
 ```
 
 - [Architecture & Protocol Research](docs/research/01-architecture-meridian.md)

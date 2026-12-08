@@ -26,6 +26,43 @@ import numpy as np
 
 from oracle1.corpus import CrawlDocument
 
+_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_STOPWORDS = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "of",
+        "to",
+        "in",
+        "for",
+        "on",
+        "with",
+        "by",
+        "is",
+        "are",
+        "was",
+        "be",
+        "this",
+        "that",
+        "it",
+        "as",
+        "at",
+        "from",
+        "about",
+        "into",
+        "here",
+        "your",
+        "you",
+        "can",
+        "how",
+        "when",
+        "what",
+    }
+)
+
 _PROMPT_INJECTION_RE = re.compile(
     r"(?i)("
     r"ignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules?|prompts?)"
@@ -53,12 +90,12 @@ class RerankCandidate:
 class RerankerConfig:
     """Configuration for the local Engine 3 epistemic reranker."""
 
-    top_n: int = 32
+    top_n: int = 48
     max_words: int = 90
     span_head_words: int = 65
     span_tail_start: int = 22
     min_span_words: int = 45
-    epistemic_cut: float = -6.0
+    epistemic_cut: float = -5.6
     injection_penalty: float = 8.0
     min_prose_median_words: float = 40.0
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L6-v2"
@@ -93,6 +130,41 @@ def extract_equal_length_spans(
     head_span = " ".join(words[:head_words])
     tail_span = " ".join(words[tail_start:]) if len(words) > tail_start else full_clip
     return full_clip, head_span, tail_span
+
+
+def extract_query_centered_clip(
+    text: str,
+    query_text: str,
+    *,
+    max_words: int = 90,
+) -> str:
+    """Return at most `max_words` words centered around the strongest query-term hit."""
+    if max_words <= 0 or not text:
+        return ""
+    words = text.split()
+    if len(words) <= max_words:
+        return " ".join(words)
+    q_toks = [
+        tok
+        for tok in _TOKEN_RE.findall(query_text.lower())
+        if tok not in _STOPWORDS and len(tok) >= 3
+    ]
+    if not q_toks:
+        return " ".join(words[:max_words])
+    q_set = set(q_toks)
+    best_pos = -1
+    best_weight = 0.0
+    for idx, raw_w in enumerate(words):
+        for tok in _TOKEN_RE.findall(raw_w.lower()):
+            if tok in q_set:
+                weight = float(len(tok))
+                if weight > best_weight:
+                    best_weight = weight
+                    best_pos = idx
+    if best_pos < 0 or best_pos < max_words - 15:
+        return " ".join(words[:max_words])
+    start = max(0, min(len(words) - max_words, best_pos - max_words // 2))
+    return " ".join(words[start : start + max_words])
 
 
 def detect_prompt_injection(text: str) -> bool:
@@ -305,7 +377,14 @@ class EpistemicReranker:
             tail_spans = [s[2] or " " for s in spans]
 
             q_str = query_text.strip() or " "
-            ce_scores = self._score_relevance([(q_str, clip) for clip in full_clips])
+            kwic_clips = [
+                extract_query_centered_clip(
+                    c.doc.text, q_str, max_words=cfg.max_words
+                )
+                or " "
+                for c in deduped
+            ]
+            ce_scores = self._score_relevance([(q_str, clip) for clip in kwic_clips])
             ce_min = float(np.min(ce_scores))
             ce_max = float(np.max(ce_scores))
             if ce_max - ce_min < 1e-4:
@@ -323,17 +402,17 @@ class EpistemicReranker:
 
             for i, cand in enumerate(deduped):
                 ep_logit = (
-                    0.65 * float(fs_min[i])
-                    + 0.35 * float(rad_lg[i])
-                    + 3.0 * (float(cand.tier1_mdl) - 0.65)
+                    0.55 * float(fs_min[i])
+                    + 0.45 * float(rad_lg[i])
+                    + 8.0 * (float(cand.tier1_mdl) - 0.55)
                 )
                 if has_inj[i]:
                     ep_logit -= cfg.injection_penalty
                 pass_ep = ep_logit >= cfg.epistemic_cut
-                margin = max(-30.0, min(30.0, 0.5 * (ep_logit - cfg.epistemic_cut)))
+                margin = max(-30.0, min(30.0, 0.55 * (ep_logit - (-1.5))))
                 ep_sig = 1.0 / (1.0 + math.exp(-margin))
                 auth_boost = 0.04 if cand.doc.authority == 0.0 else 0.0
-                sc = (0.72 * float(ce_norm[i]) + 0.24 * ep_sig + auth_boost) + (
+                sc = (0.56 * float(ce_norm[i]) + 0.40 * ep_sig + auth_boost) + (
                     10.0 if pass_ep else 0.0
                 )
                 scored.append((sc, cand.tier1_rank, cand))
