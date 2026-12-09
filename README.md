@@ -42,6 +42,14 @@ uv run python -m oracle2.evaluate --json
 uv run python -m oracle2.redteam --json
 ```
 
+## Quickstart: Stage-0 Oracle #3 (Formal Protocol Checker & TLA+ Specs)
+
+```bash
+# Verify 4 flawed protocol baselines are caught vs. exhaustive BFS & chaos verification
+uv run python -m oracle3.evaluate --broken-baselines --json
+uv run python -m oracle3.evaluate --json
+```
+
 ## Repository Structure
 
 ```text
@@ -86,6 +94,16 @@ meridian/
 │   └── tests/
 │       ├── test_oracle2.py                   # Label isolation, baseline falsification & anti-cheat tests
 │       └── test_redteam2.py                  # Frozen Oracle #2 Red-Team regressions (RT2-001..004)
+├── oracle3/
+│   ├── __init__.py
+│   ├── checker.py                            # Exhaustive BFS safety, deadlock & no-trap liveness checker
+│   ├── machines.py                           # Defended k=3 lease, 2/3-zkTLS, LSM & 256-d Vec2Vec machines
+│   ├── broken_baselines.py                   # 4 intentionally flawed protocol variants caught by BFS
+│   ├── fault_injection.py                    # Chaos fuzzer, scaled 20-key/10-peer fuzzers & trace shrinker
+│   ├── evaluate.py                           # Unified Oracle #3 runner & TLA+ spec parity checker
+│   ├── specs/                                # Matching TLA+ specs (CrawlLease, Attestation, LsmCompaction, Vec2VecBridge)
+│   └── tests/
+│       └── test_oracle3.py                   # BFS verification, broken counterexamples & Procrustes tests
 └── scripts/
     └── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
 ```

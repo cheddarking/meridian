@@ -35,6 +35,15 @@ uv run python -m oracle2.redteam --json
 
 `oracle2/evaluate.py` enforces strict label isolation (`Observable*` structs only) and 16 hard gates (10 defense gates + 6 anti-cheat resource caps) across 10,000 honest and 1,000 malicious peers.
 
+## 1C. Run Stage-0 Oracle #3 Standalone (Formal Protocol Checker)
+
+```bash
+uv run python -m oracle3.evaluate --broken-baselines --json
+uv run python -m oracle3.evaluate --json
+```
+
+`oracle3/evaluate.py` verifies exhaustive safety, deadlock-freedom, and liveness across all 4 protocol state machines, runs property-based crash/skew chaos fuzzing with minimal counterexample shrinking, checks 256-d SVD Procrustes alignment fidelity, and asserts 1-to-1 invariant parity against `oracle3/specs/*.tla`.
+
 ## 2. Evolve Compression & Ranking Algorithms (`OpenEvolve` / `ShinkaEvolve`)
 
 [`oracle1/candidate.py`](../oracle1/candidate.py) uses `# EVOLVE-BLOCK-START` / `# EVOLVE-BLOCK-END` markers so evolutionary code harnesses can mutate:
