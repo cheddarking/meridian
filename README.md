@@ -50,6 +50,18 @@ uv run python -m oracle3.evaluate --broken-baselines --json
 uv run python -m oracle3.evaluate --json
 ```
 
+## Quickstart: Phase-B Rust Engine (`meridian-compress`) & Search CLI
+
+```bash
+# Build and test the pure-Rust core crate + verify through Oracle #1 at 50k scale
+cargo test --workspace && cargo build --release --workspace
+./target/release/meridian-compress-bench
+uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --external data/real_50k --rerank --json
+
+# Try searching 50,000 real web pages locally (caches .meridian_rust_cache.mrd1 after first run)
+uv run python scripts/search_demo.py "how does photosynthesis work" --corpus data/real_50k --rerank
+```
+
 ## Repository Structure
 
 ```text
@@ -57,15 +69,20 @@ meridian/
 ├── .gitignore
 ├── AGENTS.md                                 # Cross-agent contract (Antigravity, Pi, OpenCode, Codex)
 ├── CLAUDE.md                                 # @AGENTS.md shim for Claude Code
+├── Cargo.toml                                # Phase-B Rust workspace root
 ├── README.md
 ├── pyproject.toml
+├── crates/
+│   └── meridian-compress/                    # Zero-dep Rust MRD1 encoder, L1-LUT RaBitQ search & C-ABI
 ├── docs/
 │   ├── ledger/
 │   │   ├── README.md                         # Verified Ledger rules & schema (Cogentic pattern)
 │   │   └── verified_ledger.jsonl             # Append-only axioms, empirical baselines, dead ends
-│   └── research/
-│       ├── 01-architecture-meridian.md       # MDL-Web, semantic DHT, crawling, epistemic ranking, defenses
-│       └── 02-agent-harness-and-roadmap.md   # Cogentic/ShinkaEvolve/Harness² stack & Stage-0 roadmap
+│   ├── research/
+│   │   ├── 01-architecture-meridian.md       # MDL-Web, semantic DHT, crawling, epistemic ranking, defenses
+│   │   └── 02-agent-harness-and-roadmap.md   # Cogentic/ShinkaEvolve/Harness² stack & Stage-0 roadmap
+│   └── rfc/
+│       └── 001-meridian-compress-wire-format.md # Frozen MRD1 wire format & C-ABI contract
 ├── harness/
 │   ├── README.md                             # Runbooks for Oracle #1, OpenEvolve, ShinkaEvolve, Harness²
 │   ├── openevolve_config.yaml                # OpenEvolve MAP-Elites config targeting oracle1/
@@ -74,6 +91,7 @@ meridian/
 │   ├── __init__.py
 │   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
 │   ├── candidate.py                          # Evolvable Cell-Residual RaBitQ + Rare Filter + MDL Track A/B
+│   ├── rust_bridge.py                        # ctypes FFI bridge wiring crates/meridian-compress into Oracle #1
 │   ├── lm_prior.py                           # Optional build-time frozen small-LM surprisal prior
 │   ├── reranker.py                           # Layer-4 Engine 3 live on-device epistemic reranker
 │   ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator (+ optional --rerank)
@@ -83,7 +101,8 @@ meridian/
 │       ├── test_oracle1.py                   # Isolation, serialization round-trip & evaluator tests
 │       ├── test_real_corpus_builder.py       # Offline tests for real-web dataset builder helpers
 │       ├── test_redteam.py                   # Frozen Red-Team regression tests (RT-001..004)
-│       └── test_reranker.py                  # Offline tests for Engine 3 isolation & injection defense
+│       ├── test_reranker.py                  # Offline tests for Engine 3 isolation & injection defense
+│       └── test_rust_bridge.py               # MRD1 FFI round-trip, determinism & gate tests
 ├── oracle2/
 │   ├── __init__.py
 │   ├── network.py                            # Deterministic 10k+1k P2P world & strictly isolated observables
@@ -105,7 +124,8 @@ meridian/
 │   └── tests/
 │       └── test_oracle3.py                   # BFS verification, broken counterexamples & Procrustes tests
 └── scripts/
-    └── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
+    ├── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
+    └── search_demo.py                        # Local CLI search powered by Rust meridian-compress (+ --rerank)
 ```
 
 - [Architecture & Protocol Research](docs/research/01-architecture-meridian.md)

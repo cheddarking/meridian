@@ -44,6 +44,17 @@ uv run python -m oracle3.evaluate --json
 
 `oracle3/evaluate.py` verifies exhaustive safety, deadlock-freedom, and liveness across all 4 protocol state machines, runs property-based crash/skew chaos fuzzing with minimal counterexample shrinking, checks 256-d SVD Procrustes alignment fidelity, and asserts 1-to-1 invariant parity against `oracle3/specs/*.tla`.
 
+## 1D. Verify Phase-B Rust Crate (`crates/meridian-compress`) via Oracle #1
+
+```bash
+cargo test --workspace && cargo build --release --workspace
+./target/release/meridian-compress-bench
+uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --docs 4000 --queries 100 --json
+uv run python -m oracle1.redteam --candidate oracle1/rust_bridge.py --json
+uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --external data/real_50k --rerank --json
+uv run python scripts/search_demo.py "how does photosynthesis work" --corpus data/real_50k --rerank
+```
+
 ## 2. Evolve Compression & Ranking Algorithms (`OpenEvolve` / `ShinkaEvolve`)
 
 [`oracle1/candidate.py`](../oracle1/candidate.py) uses `# EVOLVE-BLOCK-START` / `# EVOLVE-BLOCK-END` markers so evolutionary code harnesses can mutate:

@@ -1,0 +1,15 @@
+[package]
+name = "meridian-compress"
+version = "0.1.0"
+edition = "2021"
+description = "Production Rust Cell-Residual RaBitQ, Rare-Token Filter, and MDL Surprisal index engine"
+
+[lib]
+name = "meridian_compress"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "meridian-compress-bench"
+path = "src/bin/bench.rs"
+
+[dependencies]
