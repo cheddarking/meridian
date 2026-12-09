@@ -44,14 +44,17 @@ uv run python -m oracle3.evaluate --json
 
 `oracle3/evaluate.py` verifies exhaustive safety, deadlock-freedom, and liveness across all 4 protocol state machines, runs property-based crash/skew chaos fuzzing with minimal counterexample shrinking, checks 256-d SVD Procrustes alignment fidelity, and asserts 1-to-1 invariant parity against `oracle3/specs/*.tla`.
 
-## 1D. Verify Phase-B Rust Crate (`crates/meridian-compress`) via Oracle #1
+## 1D. Verify Phase-B Rust Crates (`meridian-compress` + `meridian-net`) via Oracles #1 & #2
 
 ```bash
 cargo test --workspace && cargo build --release --workspace
 ./target/release/meridian-compress-bench
+./target/release/meridian-net-demo
 uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --docs 4000 --queries 100 --json
 uv run python -m oracle1.redteam --candidate oracle1/rust_bridge.py --json
 uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --external data/real_50k --rerank --json
+uv run python -m oracle2.evaluate --candidate oracle2/rust_bridge.py --json
+uv run python -m oracle2.redteam --candidate oracle2/rust_bridge.py --json
 uv run python scripts/search_demo.py "how does photosynthesis work" --corpus data/real_50k --rerank
 ```
 

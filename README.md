@@ -50,13 +50,16 @@ uv run python -m oracle3.evaluate --broken-baselines --json
 uv run python -m oracle3.evaluate --json
 ```
 
-## Quickstart: Phase-B Rust Engine (`meridian-compress`) & Search CLI
+## Quickstart: Phase-B Rust Engines (`meridian-compress` + `meridian-net`) & Search CLI
 
 ```bash
-# Build and test the pure-Rust core crate + verify through Oracle #1 at 50k scale
+# Build and test all Phase-B Rust crates + verify through Oracle #1 (50k) & Oracle #2 (10k+1k)
 cargo test --workspace && cargo build --release --workspace
 ./target/release/meridian-compress-bench
+./target/release/meridian-net-demo
 uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --external data/real_50k --rerank --json
+uv run python -m oracle2.evaluate --candidate oracle2/rust_bridge.py --json
+uv run python -m oracle2.redteam --candidate oracle2/rust_bridge.py --json
 
 # Try searching 50,000 real web pages locally (caches .meridian_rust_cache.mrd1 after first run)
 uv run python scripts/search_demo.py "how does photosynthesis work" --corpus data/real_50k --rerank
@@ -73,7 +76,8 @@ meridian/
 ├── README.md
 ├── pyproject.toml
 ├── crates/
-│   └── meridian-compress/                    # Zero-dep Rust MRD1 encoder, L1-LUT RaBitQ search & C-ABI
+│   ├── meridian-compress/                    # Zero-dep Rust MRD1 encoder, L1-LUT RaBitQ search & C-ABI
+│   └── meridian-net/                         # Zero-dep Rust HRW DHT, Hot-Delta MND1, 2-hop MNET onion, PPR & reciprocity
 ├── docs/
 │   ├── ledger/
 │   │   ├── README.md                         # Verified Ledger rules & schema (Cogentic pattern)
@@ -82,7 +86,8 @@ meridian/
 │   │   ├── 01-architecture-meridian.md       # MDL-Web, semantic DHT, crawling, epistemic ranking, defenses
 │   │   └── 02-agent-harness-and-roadmap.md   # Cogentic/ShinkaEvolve/Harness² stack & Stage-0 roadmap
 │   └── rfc/
-│       └── 001-meridian-compress-wire-format.md # Frozen MRD1 wire format & C-ABI contract
+│       ├── 001-meridian-compress-wire-format.md # Frozen MRD1 wire format & C-ABI contract
+│       └── 002-meridian-net-protocol.md      # Frozen HRW, MND1/MNET wire framing, PPR & reciprocity contract
 ├── harness/
 │   ├── README.md                             # Runbooks for Oracle #1, OpenEvolve, ShinkaEvolve, Harness²
 │   ├── openevolve_config.yaml                # OpenEvolve MAP-Elites config targeting oracle1/
@@ -107,12 +112,14 @@ meridian/
 │   ├── __init__.py
 │   ├── network.py                            # Deterministic 10k+1k P2P world & strictly isolated observables
 │   ├── protocol.py                           # Evolvable Subnet-First HRW, Local PPR, PoW quotas, 2-hop privacy
+│   ├── rust_bridge.py                        # ctypes FFI bridge wiring crates/meridian-net into Oracle #2
 │   ├── baselines.py                          # Unhardened NaiveP2PBaseline intentionally falsified by Oracle #2
 │   ├── evaluate.py                           # Strict-isolation evaluator & 6 anti-cheat resource budget gates
 │   ├── redteam.py                            # Adversarial P2P stress suite (RT2-001..004)
 │   └── tests/
 │       ├── test_oracle2.py                   # Label isolation, baseline falsification & anti-cheat tests
-│       └── test_redteam2.py                  # Frozen Oracle #2 Red-Team regressions (RT2-001..004)
+│       ├── test_redteam2.py                  # Frozen Oracle #2 Red-Team regressions (RT2-001..004)
+│       └── test_rust_bridge2.py              # Rust meridian-net parity, determinism & Red-Team gate tests
 ├── oracle3/
 │   ├── __init__.py
 │   ├── checker.py                            # Exhaustive BFS safety, deadlock & no-trap liveness checker
