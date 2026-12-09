@@ -50,16 +50,18 @@ uv run python -m oracle3.evaluate --broken-baselines --json
 uv run python -m oracle3.evaluate --json
 ```
 
-## Quickstart: Phase-B Rust Engines (`meridian-compress` + `meridian-net`) & Search CLI
+## Quickstart: Phase-B Rust Engines (`meridian-compress`, `meridian-net`, `meridian-crawl`) & Search CLI
 
 ```bash
-# Build and test all Phase-B Rust crates + verify through Oracle #1 (50k) & Oracle #2 (10k+1k)
+# Build and test all Phase-B Rust crates + verify through Oracles #1 (50k), #2 (10k+1k), and #3
 cargo test --workspace && cargo build --release --workspace
 ./target/release/meridian-compress-bench
 ./target/release/meridian-net-demo
+./target/release/meridian-crawl-demo
 uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --external data/real_50k --rerank --json
 uv run python -m oracle2.evaluate --candidate oracle2/rust_bridge.py --json
 uv run python -m oracle2.redteam --candidate oracle2/rust_bridge.py --json
+uv run python -m oracle3.rust_bridge --json
 
 # Try searching 50,000 real web pages locally (caches .meridian_rust_cache.mrd1 after first run)
 uv run python scripts/search_demo.py "how does photosynthesis work" --corpus data/real_50k --rerank
@@ -77,7 +79,8 @@ meridian/
 ├── pyproject.toml
 ├── crates/
 │   ├── meridian-compress/                    # Zero-dep Rust MRD1 encoder, L1-LUT RaBitQ search & C-ABI
-│   └── meridian-net/                         # Zero-dep Rust HRW DHT, Hot-Delta MND1, 2-hop MNET onion, PPR & reciprocity
+│   ├── meridian-net/                         # Zero-dep Rust HRW DHT, Hot-Delta MND1, 2-hop MNET onion, PPR & reciprocity
+│   └── meridian-crawl/                       # Zero-dep Rust MWI1 capsules, robots.txt, leases, zkTLS, LSM WAL & Vec2Vec
 ├── docs/
 │   ├── ledger/
 │   │   ├── README.md                         # Verified Ledger rules & schema (Cogentic pattern)
@@ -87,7 +90,8 @@ meridian/
 │   │   └── 02-agent-harness-and-roadmap.md   # Cogentic/ShinkaEvolve/Harness² stack & Stage-0 roadmap
 │   └── rfc/
 │       ├── 001-meridian-compress-wire-format.md # Frozen MRD1 wire format & C-ABI contract
-│       └── 002-meridian-net-protocol.md      # Frozen HRW, MND1/MNET wire framing, PPR & reciprocity contract
+│       ├── 002-meridian-net-protocol.md      # Frozen HRW, MND1/MNET wire framing, PPR & reciprocity contract
+│       └── 003-meridian-crawl-protocol.md    # Frozen MWI1 capsules, crawl leases, WAL LSM & Vec2Vec contract
 ├── harness/
 │   ├── README.md                             # Runbooks for Oracle #1, OpenEvolve, ShinkaEvolve, Harness²
 │   ├── openevolve_config.yaml                # OpenEvolve MAP-Elites config targeting oracle1/
@@ -124,12 +128,14 @@ meridian/
 │   ├── __init__.py
 │   ├── checker.py                            # Exhaustive BFS safety, deadlock & no-trap liveness checker
 │   ├── machines.py                           # Defended k=3 lease, 2/3-zkTLS, LSM & 256-d Vec2Vec machines
+│   ├── rust_bridge.py                        # ctypes FFI bridge wiring crates/meridian-crawl into Oracle #3
 │   ├── broken_baselines.py                   # 4 intentionally flawed protocol variants caught by BFS
 │   ├── fault_injection.py                    # Chaos fuzzer, scaled 20-key/10-peer fuzzers & trace shrinker
 │   ├── evaluate.py                           # Unified Oracle #3 runner & TLA+ spec parity checker
 │   ├── specs/                                # Matching TLA+ specs (CrawlLease, Attestation, LsmCompaction, Vec2VecBridge)
 │   └── tests/
-│       └── test_oracle3.py                   # BFS verification, broken counterexamples & Procrustes tests
+│       ├── test_oracle3.py                   # BFS verification, broken counterexamples & Procrustes tests
+│       └── test_rust_bridge3.py              # Rust meridian-crawl BFS parity, Procrustes & gate tests
 └── scripts/
     ├── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
     └── search_demo.py                        # Local CLI search powered by Rust meridian-compress (+ --rerank)
