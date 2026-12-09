@@ -25,6 +25,16 @@ uv run python -m oracle1.redteam --real-prompt-injection data/real_50k --json
 
 `oracle1/evaluate.py` enforces strict label isolation (`CrawlDocument` only) and full binary round-trip verification (`index.serialize()` -> measure exact `len(blob)` -> `MeridianIndex.deserialize(blob)` -> query).
 
+## 1B. Run Stage-0 Oracle #2 Standalone (P2P & Sybil Simulator)
+
+```bash
+uv run python -m oracle2.evaluate --baseline --json
+uv run python -m oracle2.evaluate --json
+uv run python -m oracle2.redteam --json
+```
+
+`oracle2/evaluate.py` enforces strict label isolation (`Observable*` structs only) and 16 hard gates (10 defense gates + 6 anti-cheat resource caps) across 10,000 honest and 1,000 malicious peers.
+
 ## 2. Evolve Compression & Ranking Algorithms (`OpenEvolve` / `ShinkaEvolve`)
 
 [`oracle1/candidate.py`](../oracle1/candidate.py) uses `# EVOLVE-BLOCK-START` / `# EVOLVE-BLOCK-END` markers so evolutionary code harnesses can mutate:

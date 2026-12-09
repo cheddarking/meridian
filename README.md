@@ -33,6 +33,15 @@ uv run python -m oracle1.evaluate --external data/real_50k --rerank --json
 uv run python -m oracle1.redteam --real-prompt-injection data/real_50k --json
 ```
 
+## Quickstart: Stage-0 Oracle #2 (P2P & Sybil Game-Theory Simulator)
+
+```bash
+# Verify naive P2P baseline is falsified vs. defended Meridian protocol (10k honest + 1k malicious peers)
+uv run python -m oracle2.evaluate --baseline --json
+uv run python -m oracle2.evaluate --json
+uv run python -m oracle2.redteam --json
+```
+
 ## Repository Structure
 
 ```text
@@ -67,6 +76,16 @@ meridian/
 │       ├── test_real_corpus_builder.py       # Offline tests for real-web dataset builder helpers
 │       ├── test_redteam.py                   # Frozen Red-Team regression tests (RT-001..004)
 │       └── test_reranker.py                  # Offline tests for Engine 3 isolation & injection defense
+├── oracle2/
+│   ├── __init__.py
+│   ├── network.py                            # Deterministic 10k+1k P2P world & strictly isolated observables
+│   ├── protocol.py                           # Evolvable Subnet-First HRW, Local PPR, PoW quotas, 2-hop privacy
+│   ├── baselines.py                          # Unhardened NaiveP2PBaseline intentionally falsified by Oracle #2
+│   ├── evaluate.py                           # Strict-isolation evaluator & 6 anti-cheat resource budget gates
+│   ├── redteam.py                            # Adversarial P2P stress suite (RT2-001..004)
+│   └── tests/
+│       ├── test_oracle2.py                   # Label isolation, baseline falsification & anti-cheat tests
+│       └── test_redteam2.py                  # Frozen Oracle #2 Red-Team regressions (RT2-001..004)
 └── scripts/
     └── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
 ```
