@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/meridian-compress", "crates/meridian-net", "crates/meridian-crawl"]
+members = [
+    "crates/meridian-compress",
+    "crates/meridian-net",
+    "crates/meridian-crawl",
+    "crates/meridian-rank",
+    "crates/meridian-eval",
+]
 resolver = "2"
 
 [profile.release]

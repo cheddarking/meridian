@@ -1,0 +1,19 @@
+[package]
+name = "meridian-eval"
+version = "0.1.0"
+edition = "2021"
+description = "Unified Rust CI gatekeeper, chaos suite, and Pareto regression runner across all Meridian crates"
+
+[lib]
+name = "meridian_eval"
+path = "src/lib.rs"
+
+[[bin]]
+name = "meridian-eval"
+path = "src/main.rs"
+
+[dependencies]
+meridian-compress = { path = "../meridian-compress" }
+meridian-net = { path = "../meridian-net" }
+meridian-crawl = { path = "../meridian-crawl" }
+meridian-rank = { path = "../meridian-rank" }

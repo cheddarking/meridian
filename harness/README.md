@@ -44,13 +44,15 @@ uv run python -m oracle3.evaluate --json
 
 `oracle3/evaluate.py` verifies exhaustive safety, deadlock-freedom, and liveness across all 4 protocol state machines, runs property-based crash/skew chaos fuzzing with minimal counterexample shrinking, checks 256-d SVD Procrustes alignment fidelity, and asserts 1-to-1 invariant parity against `oracle3/specs/*.tla`.
 
-## 1D. Verify Phase-B Rust Crates (`meridian-compress`, `meridian-net`, `meridian-crawl`) via Oracles #1–#3
+## 1D. Verify Complete 5-Crate Phase-B Rust Factory (`meridian-compress`, `net`, `crawl`, `rank`, `eval`)
 
 ```bash
 cargo test --workspace && cargo build --release --workspace
 ./target/release/meridian-compress-bench
 ./target/release/meridian-net-demo
 ./target/release/meridian-crawl-demo
+./target/release/meridian-rank-demo
+./target/release/meridian-eval --json
 uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --docs 4000 --queries 100 --json
 uv run python -m oracle1.redteam --candidate oracle1/rust_bridge.py --json
 uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --external data/real_50k --rerank --json

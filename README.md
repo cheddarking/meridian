@@ -50,14 +50,16 @@ uv run python -m oracle3.evaluate --broken-baselines --json
 uv run python -m oracle3.evaluate --json
 ```
 
-## Quickstart: Phase-B Rust Engines (`meridian-compress`, `meridian-net`, `meridian-crawl`) & Search CLI
+## Quickstart: Complete 5-Crate Phase-B Rust Factory & Search CLI
 
 ```bash
-# Build and test all Phase-B Rust crates + verify through Oracles #1 (50k), #2 (10k+1k), and #3
+# Build and test all 5 Phase-B Rust crates + unified 0.47s CI gatekeeper + Oracles #1–#3
 cargo test --workspace && cargo build --release --workspace
 ./target/release/meridian-compress-bench
 ./target/release/meridian-net-demo
 ./target/release/meridian-crawl-demo
+./target/release/meridian-rank-demo
+./target/release/meridian-eval --json
 uv run python -m oracle1.evaluate --candidate oracle1/rust_bridge.py --external data/real_50k --rerank --json
 uv run python -m oracle2.evaluate --candidate oracle2/rust_bridge.py --json
 uv run python -m oracle2.redteam --candidate oracle2/rust_bridge.py --json
@@ -80,7 +82,9 @@ meridian/
 ├── crates/
 │   ├── meridian-compress/                    # Zero-dep Rust MRD1 encoder, L1-LUT RaBitQ search & C-ABI
 │   ├── meridian-net/                         # Zero-dep Rust HRW DHT, Hot-Delta MND1, 2-hop MNET onion, PPR & reciprocity
-│   └── meridian-crawl/                       # Zero-dep Rust MWI1 capsules, robots.txt, leases, zkTLS, LSM WAL & Vec2Vec
+│   ├── meridian-crawl/                       # Zero-dep Rust MWI1 capsules, robots.txt, leases, zkTLS, LSM WAL & Vec2Vec
+│   ├── meridian-rank/                        # Zero-dep Rust Composable Trust Lenses, Track A/B, guardrails & Engine 3 fusion
+│   └── meridian-eval/                        # Unified Rust CI gatekeeper & chaos regression runner across all crates
 ├── docs/
 │   ├── ledger/
 │   │   ├── README.md                         # Verified Ledger rules & schema (Cogentic pattern)
@@ -91,7 +95,8 @@ meridian/
 │   └── rfc/
 │       ├── 001-meridian-compress-wire-format.md # Frozen MRD1 wire format & C-ABI contract
 │       ├── 002-meridian-net-protocol.md      # Frozen HRW, MND1/MNET wire framing, PPR & reciprocity contract
-│       └── 003-meridian-crawl-protocol.md    # Frozen MWI1 capsules, crawl leases, WAL LSM & Vec2Vec contract
+│       ├── 003-meridian-crawl-protocol.md    # Frozen MWI1 capsules, crawl leases, WAL LSM & Vec2Vec contract
+│       └── 004-meridian-rank-protocol.md     # Frozen Trust Lenses, Engine 3 guardrails & meridian-eval contract
 ├── harness/
 │   ├── README.md                             # Runbooks for Oracle #1, OpenEvolve, ShinkaEvolve, Harness²
 │   ├── openevolve_config.yaml                # OpenEvolve MAP-Elites config targeting oracle1/
@@ -101,6 +106,7 @@ meridian/
 │   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
 │   ├── candidate.py                          # Evolvable Cell-Residual RaBitQ + Rare Filter + MDL Track A/B
 │   ├── rust_bridge.py                        # ctypes FFI bridge wiring crates/meridian-compress into Oracle #1
+│   ├── rust_rank_bridge.py                   # ctypes FFI bridge wiring crates/meridian-rank into Engine 3 / Oracle #1
 │   ├── lm_prior.py                           # Optional build-time frozen small-LM surprisal prior
 │   ├── reranker.py                           # Layer-4 Engine 3 live on-device epistemic reranker
 │   ├── evaluate.py                           # Anti-reward-hacking round-trip evaluator (+ optional --rerank)
@@ -111,7 +117,8 @@ meridian/
 │       ├── test_real_corpus_builder.py       # Offline tests for real-web dataset builder helpers
 │       ├── test_redteam.py                   # Frozen Red-Team regression tests (RT-001..004)
 │       ├── test_reranker.py                  # Offline tests for Engine 3 isolation & injection defense
-│       └── test_rust_bridge.py               # MRD1 FFI round-trip, determinism & gate tests
+│       ├── test_rust_bridge.py               # MRD1 FFI round-trip, determinism & gate tests
+│       └── test_rust_rank.py                 # Rust meridian-rank guardrail, lens & flywheel parity tests
 ├── oracle2/
 │   ├── __init__.py
 │   ├── network.py                            # Deterministic 10k+1k P2P world & strictly isolated observables

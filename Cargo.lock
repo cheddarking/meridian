@@ -15,8 +15,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-eval"
+version = "0.1.0"
+dependencies = [
+ "meridian-compress",
+ "meridian-crawl",
+ "meridian-net",
+ "meridian-rank",
+]
+
+[[package]]
 name = "meridian-net"
 version = "0.1.0"
 dependencies = [
  "meridian-compress",
+]
+
+[[package]]
+name = "meridian-rank"
+version = "0.1.0"
+dependencies = [
+ "meridian-compress",
+ "meridian-net",
 ]

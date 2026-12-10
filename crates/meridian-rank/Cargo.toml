@@ -1,0 +1,17 @@
+[package]
+name = "meridian-rank"
+version = "0.1.0"
+edition = "2021"
+description = "Production Rust composable Local PPR Trust Lenses, Track A/B fusion, prompt-injection & multi-span guardrails, and Engine 3 epistemic fusion kernel"
+
+[lib]
+name = "meridian_rank"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "meridian-rank-demo"
+path = "src/bin/rank_demo.rs"
+
+[dependencies]
+meridian-compress = { path = "../meridian-compress" }
+meridian-net = { path = "../meridian-net" }
