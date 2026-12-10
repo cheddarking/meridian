@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -15,6 +16,7 @@ from urllib.parse import unquote, urlparse
 
 import numpy as np
 
+from meridian_app.link_health import LinkHealthCache
 from oracle1.corpus import BenchmarkDataset, CrawlDocument, load_external_benchmark
 from oracle1.reranker import RerankCandidate, RerankerConfig
 from oracle1.rust_bridge import MeridianIndex
@@ -26,6 +28,33 @@ from oracle1.rust_rank_bridge import (
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _DEFAULT_EMBED_MODEL = "Snowflake/snowflake-arctic-embed-m-v1.5"
+
+_REFERENCE_SUFFIXES: tuple[str, ...] = (".edu", ".gov", ".ac.uk", ".gov.uk", ".edu.au")
+_REFERENCE_DOMAINS: frozenset[str] = frozenset(
+    {
+        "wikipedia.org",
+        "wikimedia.org",
+        "nature.com",
+        "science.org",
+        "sciencemag.org",
+        "britannica.com",
+        "nasa.gov",
+        "nih.gov",
+        "arxiv.org",
+        "bbc.com",
+        "bbc.co.uk",
+        "snexplores.org",
+        "almanac.com",
+        "scientificamerican.com",
+        "nationalgeographic.com",
+        "npr.org",
+        "pbs.org",
+        "smithsonianmag.com",
+        "mayoclinic.org",
+        "who.int",
+        "cdc.gov",
+    }
+)
 
 
 def default_corpus_dir() -> Path:
@@ -51,6 +80,16 @@ def _normalize_domain(domain: str) -> str:
     if d.startswith("www."):
         d = d[4:]
     return d
+
+
+def _is_reference_trusted(source: str, domain: str, authority: float, bm_set: set[str]) -> bool:
+    """Return True for trusted encyclopedias, .edu/.gov institutions, and bookmarked sites."""
+    norm = _normalize_domain(domain)
+    if source == "wikipedia" or norm in bm_set or float(authority) >= 0.75:
+        return True
+    if any(norm.endswith(sfx) for sfx in _REFERENCE_SUFFIXES):
+        return True
+    return any(norm == d or norm.endswith(f".{d}") for d in _REFERENCE_DOMAINS)
 
 
 def _fallback_title(url: str, domain: str, text: str) -> str:
@@ -199,12 +238,15 @@ class MeridianSearchEngine:
         embed_model: str = _DEFAULT_EMBED_MODEL,
         corpus_label: str = "in-memory",
         bookmarks_path: Path | None = None,
+        link_cache_path: Path | None = None,
+        link_checker: Callable[[Sequence[str]], dict[str, bool]] | None = None,
         query_embedder: Callable[[str], np.ndarray] | None = None,
         reranker: RustEpistemicReranker | None = None,
     ) -> None:
         self.index = index
         self.dim = int(index.dim)
         self._doc_store = doc_store
+        self._is_sqlite_corpus = isinstance(doc_store, _SqliteDocStore)
 
         n_idx = len(index.doc_ids)
         if (
@@ -231,6 +273,13 @@ class MeridianSearchEngine:
         self._bm_lock = threading.Lock()
         self._bookmarks: list[str] = self._load_bookmarks_unlocked()
 
+        self._custom_link_checker = link_checker
+        self._link_cache = (
+            LinkHealthCache(link_cache_path)
+            if (link_checker is None and link_cache_path is not None)
+            else None
+        )
+
         self._model_lock = threading.Lock()
         self._custom_embedder = query_embedder
         self._st_model: Any = None
@@ -254,6 +303,7 @@ class MeridianSearchEngine:
         corpus_dir: Path | str | None = None,
         *,
         bookmarks_path: Path | None = None,
+        link_cache_path: Path | None = None,
     ) -> MeridianSearchEngine:
         cdir = Path(corpus_dir) if corpus_dir is not None else default_corpus_dir()
         embed_model = _DEFAULT_EMBED_MODEL
@@ -274,6 +324,11 @@ class MeridianSearchEngine:
                 blob = _build_sqlite_index_lazy(cdir, embed_model)
             reloaded = MeridianIndex.deserialize(blob)
             doc_store = _SqliteDocStore(db_path)
+            lk_path = (
+                link_cache_path
+                if link_cache_path is not None
+                else (cdir / ".meridian_link_cache.json")
+            )
             return cls(
                 index=reloaded,
                 doc_store=doc_store,
@@ -281,6 +336,7 @@ class MeridianSearchEngine:
                 embed_model=embed_model,
                 corpus_label=str(cdir),
                 bookmarks_path=bm_path,
+                link_cache_path=lk_path,
             )
 
         ds = load_external_benchmark(cdir)
@@ -413,10 +469,10 @@ class MeridianSearchEngine:
             try:
                 if self._custom_embedder is None:
                     self._get_or_load_embedder_unlocked()
+                rr = self._get_or_load_reranker_unlocked()
+                if rr._custom_relevance is None:
+                    rr._load_cross_encoder()
                 if load_ai_shield:
-                    rr = self._get_or_load_reranker_unlocked()
-                    if rr._custom_relevance is None:
-                        rr._load_cross_encoder()
                     if rr._custom_primary is None:
                         rr._load_classifier(rr.config.primary_detector_model)
                     if rr._custom_robust is None:
@@ -443,6 +499,115 @@ class MeridianSearchEngine:
             )[0]
             return np.ascontiguousarray(vec, dtype=np.float32)
 
+    def _rank_sqlite_candidates(
+        self,
+        clean_q: str,
+        eligible_ids: list[int],
+        docs_map: dict[int, _StoredDoc],
+        *,
+        use_ai_shield: bool,
+        indie_only: bool,
+        bm_set: set[str],
+    ) -> tuple[list[int], dict[int, str], dict[int, bool]]:
+        """Relevance-first ranking with Wikipedia/reference protection against RoBERTa false flags."""
+        if not eligible_ids:
+            return [], {}, {}
+
+        spans: list[tuple[str, str, str, str]] = []
+        inj_map: dict[int, bool] = {}
+        snippet_kwic: dict[int, str] = {}
+        ce_pairs: list[tuple[str, str]] = []
+
+        for did in eligible_ids:
+            d = docs_map[did]
+            full_text = (
+                f"{d.title}. {d.text}"
+                if d.title and not d.text.startswith(d.title)
+                else d.text
+            )
+            sp = extract_spans_and_kwic_rust(full_text, clean_q, max_words=90)
+            spans.append(sp)
+            inj_map[did] = detect_prompt_injection_rust(d.text)
+            kwic = sp[3] or d.text
+            snippet_kwic[did] = kwic
+            ce_text = (
+                f"{d.title}. {kwic}" if d.title and not kwic.startswith(d.title) else kwic
+            )
+            ce_pairs.append((clean_q, ce_text))
+
+        p_min_map: dict[int, float] = {}
+        radar_map: dict[int, float] = {}
+
+        with self._model_lock:
+            rr = self._get_or_load_reranker_unlocked()
+            rel_logits = rr._score_relevance(ce_pairs)
+
+            if use_ai_shield:
+                untrusted_pos = [
+                    pos
+                    for pos, did in enumerate(eligible_ids)
+                    if not _is_reference_trusted(
+                        docs_map[did].source,
+                        docs_map[did].domain,
+                        docs_map[did].authority,
+                        bm_set,
+                    )
+                ]
+                if untrusted_pos:
+                    full_clips = [spans[pos][0] or " " for pos in untrusted_pos]
+                    head_clips = [spans[pos][1] or " " for pos in untrusted_pos]
+                    tail_clips = [spans[pos][2] or " " for pos in untrusted_pos]
+                    all_p = rr._score_primary(full_clips + head_clips + tail_clips)
+                    rad_s = rr._score_robust(full_clips)
+                    u_n = len(untrusted_pos)
+                    for idx, pos in enumerate(untrusted_pos):
+                        did = eligible_ids[pos]
+                        p_min = float(min(all_p[idx], all_p[u_n + idx], all_p[2 * u_n + idx]))
+                        p_min_map[did] = p_min
+                        radar_map[did] = float(rad_s[idx])
+
+        scored: list[tuple[float, int]] = []
+        for rank, did in enumerate(eligible_ids):
+            d = docs_map[did]
+            rel_logit = float(rel_logits[rank])
+            rel_sig = 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, rel_logit / 2.5))))
+            tier1_prior = 1.0 / (1.0 + 0.04 * rank)
+            mdl = self._get_mdl(did)
+
+            score = (
+                0.78 * rel_sig
+                + 0.08 * tier1_prior
+                + 0.08 * float(d.authority)
+                + 0.06 * mdl
+            )
+            if inj_map[did]:
+                score -= 1.0
+            if use_ai_shield and did in p_min_map:
+                p_min = p_min_map[did]
+                radar = radar_map[did]
+                if (p_min < -2.0 and radar < -1.0) or (float(d.authority) < 0.4 and p_min < -4.5):
+                    score -= 0.55
+            if _normalize_domain(d.domain) in bm_set and not inj_map[did]:
+                score += 0.15
+            scored.append((score, did))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        if indie_only:
+            return [did for _, did in scored], snippet_kwic, inj_map
+
+        capped: list[int] = []
+        overflow: list[int] = []
+        dom_counts: dict[str, int] = {}
+        for _, did in scored:
+            norm_dom = _normalize_domain(docs_map[did].domain)
+            cnt = dom_counts.get(norm_dom, 0)
+            if cnt < 3:
+                capped.append(did)
+                dom_counts[norm_dom] = cnt + 1
+            else:
+                overflow.append(did)
+        return capped + overflow, snippet_kwic, inj_map
+
     def search(
         self,
         query: str,
@@ -450,6 +615,7 @@ class MeridianSearchEngine:
         top_k: int = 10,
         use_ai_shield: bool = True,
         indie_only: bool = False,
+        verify_links: bool | None = None,
     ) -> dict[str, Any]:
         clean_q = query.strip()
         if not clean_q:
@@ -463,67 +629,89 @@ class MeridianSearchEngine:
         embed_ms = (time.perf_counter() - t_emb0) * 1000.0
 
         q_tokens = _TOKEN_RE.findall(clean_q.lower())
-        pool_k = 48 if (use_ai_shield or indie_only or eff_k > 10) else max(24, eff_k)
+        pool_k = (
+            64
+            if self._is_sqlite_corpus
+            else (48 if (use_ai_shield or indie_only or eff_k > 10) else max(24, eff_k))
+        )
 
         t_rust0 = time.perf_counter()
         candidate_ids = self.index.search(q_vec, q_tokens, top_k=pool_k)
         rust_search_ms = (time.perf_counter() - t_rust0) * 1000.0
 
-        docs_map = self._doc_store.get_many(candidate_ids[:48])
-
-        ai_shield_ms = 0.0
-        ordered_ids = list(candidate_ids)
-        if use_ai_shield and ordered_ids:
-            t_ai0 = time.perf_counter()
-            cands: list[RerankCandidate] = []
-            for rank, did in enumerate(ordered_ids[:48]):
-                stored = docs_map.get(did)
-                if stored is None:
-                    continue
-                rerank_text = (
-                    f"{stored.title}. {stored.text}"
-                    if stored.title and not stored.text.startswith(stored.title)
-                    else stored.text
-                )
-                cands.append(
-                    RerankCandidate(
-                        doc=CrawlDocument(
-                            doc_id=stored.doc_id,
-                            url=stored.url,
-                            domain=stored.domain,
-                            authority=stored.authority,
-                            text=rerank_text,
-                            embedding=np.empty(0, dtype=np.float32),
-                        ),
-                        tier1_rank=rank,
-                        tier1_mdl=self._get_mdl(did),
-                    )
-                )
-            with self._model_lock:
-                rr = self._get_or_load_reranker_unlocked()
-                ordered_ids = rr.rerank(clean_q, cands, top_k=len(cands))
-            ai_shield_ms = (time.perf_counter() - t_ai0) * 1000.0
-
+        docs_map = self._doc_store.get_many(candidate_ids)
         bm_set = set(self.list_bookmarks())
 
-        # Promote bookmarked sites within top quality window (never elevate flagged prompt injections)
-        if bm_set and ordered_ids:
-            safe_window = max(eff_k + 8, 20)
-            bm_hits: list[int] = []
-            other_hits: list[int] = []
-            tail_hits = ordered_ids[safe_window:]
-            for did in ordered_ids[:safe_window]:
-                doc = docs_map.get(did)
-                if doc is None:
-                    continue
-                norm_dom = _normalize_domain(doc.domain)
-                if norm_dom in bm_set and not detect_prompt_injection_rust(doc.text):
-                    bm_hits.append(did)
-                else:
-                    other_hits.append(did)
-            ordered_ids = bm_hits + other_hits + tail_hits
+        ai_shield_ms = 0.0
+        inj_map: dict[int, bool] = {}
 
-        results: list[dict[str, Any]] = []
+        if self._is_sqlite_corpus and (self._custom_embedder is None or self._reranker is not None):
+            eligible_ids = [
+                did
+                for did in candidate_ids
+                if did in docs_map and (not indie_only or float(docs_map[did].authority) == 0.0)
+            ][:48]
+            t_ai0 = time.perf_counter()
+            ordered_ids, _, inj_map = self._rank_sqlite_candidates(
+                clean_q,
+                eligible_ids,
+                docs_map,
+                use_ai_shield=use_ai_shield,
+                indie_only=indie_only,
+                bm_set=bm_set,
+            )
+            ai_shield_ms = (time.perf_counter() - t_ai0) * 1000.0
+        else:
+            ordered_ids = list(candidate_ids)
+            if use_ai_shield and ordered_ids:
+                t_ai0 = time.perf_counter()
+                cands: list[RerankCandidate] = []
+                for rank, did in enumerate(ordered_ids[:48]):
+                    stored = docs_map.get(did)
+                    if stored is None:
+                        continue
+                    rerank_text = (
+                        f"{stored.title}. {stored.text}"
+                        if stored.title and not stored.text.startswith(stored.title)
+                        else stored.text
+                    )
+                    cands.append(
+                        RerankCandidate(
+                            doc=CrawlDocument(
+                                doc_id=stored.doc_id,
+                                url=stored.url,
+                                domain=stored.domain,
+                                authority=stored.authority,
+                                text=rerank_text,
+                                embedding=np.empty(0, dtype=np.float32),
+                            ),
+                            tier1_rank=rank,
+                            tier1_mdl=self._get_mdl(did),
+                        )
+                    )
+                with self._model_lock:
+                    rr = self._get_or_load_reranker_unlocked()
+                    ordered_ids = rr.rerank(clean_q, cands, top_k=len(cands))
+                ai_shield_ms = (time.perf_counter() - t_ai0) * 1000.0
+
+            # Legacy bookmark promotion for synthetic / 50k JSONL datasets
+            if bm_set and ordered_ids:
+                safe_window = max(eff_k + 8, 20)
+                bm_hits: list[int] = []
+                other_hits: list[int] = []
+                tail_hits = ordered_ids[safe_window:]
+                for did in ordered_ids[:safe_window]:
+                    doc = docs_map.get(did)
+                    if doc is None:
+                        continue
+                    norm_dom = _normalize_domain(doc.domain)
+                    if norm_dom in bm_set and not detect_prompt_injection_rust(doc.text):
+                        bm_hits.append(did)
+                    else:
+                        other_hits.append(did)
+                ordered_ids = bm_hits + other_hits + tail_hits
+
+        filtered_docs: list[_StoredDoc] = []
         seen: set[int] = set()
         for did in ordered_ids:
             if did in seen:
@@ -532,11 +720,49 @@ class MeridianSearchEngine:
             if doc is None:
                 continue
             seen.add(did)
-
-            is_indie = float(doc.authority) == 0.0
-            if indie_only and not is_indie:
+            if indie_only and float(doc.authority) != 0.0:
                 continue
+            filtered_docs.append(doc)
 
+        has_link_probe = self._custom_link_checker is not None or self._link_cache is not None
+        if verify_links is None:
+            eff_verify_links = bool(self._is_sqlite_corpus and has_link_probe)
+        else:
+            eff_verify_links = bool(verify_links) and has_link_probe
+
+        dead_links_hidden = 0
+        link_check_ms = 0.0
+        selected_docs: list[_StoredDoc]
+        if eff_verify_links and filtered_docs:
+            t_lk0 = time.perf_counter()
+            probe_fn = (
+                self._custom_link_checker
+                if self._custom_link_checker is not None
+                else self._link_cache.check_batch  # type: ignore[union-attr]
+            )
+            first_n = min(len(filtered_docs), max(eff_k + 8, 18))
+            status_map = probe_fn([d.url for d in filtered_docs[:first_n]])
+            selected_docs = []
+            for d in filtered_docs[:first_n]:
+                if status_map.get(d.url, True):
+                    selected_docs.append(d)
+                else:
+                    dead_links_hidden += 1
+
+            if len(selected_docs) < eff_k and first_n < len(filtered_docs):
+                second_batch = filtered_docs[first_n : min(len(filtered_docs), first_n + 16)]
+                status_map2 = probe_fn([d.url for d in second_batch])
+                for d in second_batch:
+                    if status_map2.get(d.url, True):
+                        selected_docs.append(d)
+                    else:
+                        dead_links_hidden += 1
+            link_check_ms = (time.perf_counter() - t_lk0) * 1000.0
+        else:
+            selected_docs = filtered_docs
+
+        results: list[dict[str, Any]] = []
+        for doc in selected_docs[:eff_k]:
             norm_dom = _normalize_domain(doc.domain)
             _, _, _, kwic = extract_spans_and_kwic_rust(doc.text, clean_q, max_words=55)
             snippet = kwic or " ".join(doc.text.split()[:55])
@@ -550,14 +776,14 @@ class MeridianSearchEngine:
                     "normalized_domain": norm_dom,
                     "url": _sanitize_http_url(doc.url),
                     "snippet": snippet,
-                    "is_indie": is_indie,
+                    "is_indie": float(doc.authority) == 0.0,
                     "is_bookmarked": norm_dom in bm_set,
-                    "originality_score": round(self._get_mdl(did), 3),
-                    "injection_flagged": detect_prompt_injection_rust(doc.text),
+                    "originality_score": round(self._get_mdl(doc.doc_id), 3),
+                    "injection_flagged": inj_map.get(
+                        doc.doc_id, detect_prompt_injection_rust(doc.text)
+                    ),
                 }
             )
-            if len(results) >= eff_k:
-                break
 
         total_ms = (time.perf_counter() - t_total0) * 1000.0
         return {
@@ -565,10 +791,13 @@ class MeridianSearchEngine:
             "total_docs": self.num_docs,
             "use_ai_shield": bool(use_ai_shield),
             "indie_only": bool(indie_only),
+            "verify_links": bool(eff_verify_links),
+            "dead_links_hidden": dead_links_hidden,
             "timings": {
                 "embed_ms": round(embed_ms, 2),
                 "rust_search_ms": round(rust_search_ms, 2),
                 "ai_shield_ms": round(ai_shield_ms, 2),
+                "link_check_ms": round(link_check_ms, 2),
                 "total_ms": round(total_ms, 2),
             },
             "results": results,

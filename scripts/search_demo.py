@@ -23,6 +23,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Also run Layer-4 Engine 3 live AI anti-slop reranking (uses GPU if available).",
     )
+    parser.add_argument(
+        "--no-verify-links",
+        action="store_true",
+        help="Skip live HTTP verification of top result URLs.",
+    )
     args = parser.parse_args(argv)
 
     corpus_dir = args.corpus if args.corpus is not None else default_corpus_dir()
@@ -34,6 +39,7 @@ def main(argv: list[str] | None = None) -> int:
             args.query,
             top_k=max(1, args.top_k),
             use_ai_shield=args.rerank,
+            verify_links=False if args.no_verify_links else None,
         )
     finally:
         engine.close()
@@ -45,6 +51,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.rerank:
         timing += f" | engine3_rerank={t['ai_shield_ms']:.1f}ms"
+    if res.get("verify_links"):
+        timing += (
+            f" | link_check={t['link_check_ms']:.0f}ms "
+            f"(hid {res.get('dead_links_hidden', 0)} dead)"
+        )
     print(f"Query: {args.query!r} | corpus={corpus_dir} ({res['total_docs']:,} pages) | {timing}\n")
 
     for item in res["results"]:

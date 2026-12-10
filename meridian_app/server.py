@@ -88,11 +88,14 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                 top_k = int(body.get("top_k", 10))
                 use_ai_shield = bool(body.get("use_ai_shield", True))
                 indie_only = bool(body.get("indie_only", False))
+                raw_vl = body.get("verify_links")
+                verify_links = None if raw_vl is None else bool(raw_vl)
                 res = self.server.engine.search(
                     query,
                     top_k=top_k,
                     use_ai_shield=use_ai_shield,
                     indie_only=indie_only,
+                    verify_links=verify_links,
                 )
                 self._send_json(HTTPStatus.OK, res)
                 return

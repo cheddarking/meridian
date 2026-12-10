@@ -396,6 +396,10 @@
           <input type="checkbox" id="indieOnlyToggle" />
           Small Indie Sites Only
         </label>
+        <label class="toggle-label" title="Quickly check whether each website is still online and hide broken or taken-down pages.">
+          <input type="checkbox" id="verifyLinksToggle" checked />
+          Verify Live Links (hide offline / broken pages)
+        </label>
       </div>
 
       <div class="samples-row">
@@ -423,6 +427,7 @@
     const searchBtn = document.getElementById("searchBtn");
     const aiShieldToggle = document.getElementById("aiShieldToggle");
     const indieOnlyToggle = document.getElementById("indieOnlyToggle");
+    const verifyLinksToggle = document.getElementById("verifyLinksToggle");
     const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
     const trustedBar = document.getElementById("trustedBar");
@@ -517,6 +522,16 @@
         timingMsg += " · AI Spam Shield checked in " + aiMs + " ms";
       } else {
         timingMsg += " · AI Spam Shield off";
+      }
+      if (data.verify_links) {
+        const hiddenCnt = Number(data.dead_links_hidden || 0);
+        if (hiddenCnt > 0) {
+          timingMsg += " · Live check hid " + hiddenCnt + " offline page" + (hiddenCnt === 1 ? "" : "s");
+        } else {
+          timingMsg += " · Live links verified";
+        }
+      } else {
+        timingMsg += " · Live link check off";
       }
       metaBar.textContent = timingMsg;
 
@@ -643,6 +658,7 @@
             top_k: 10,
             use_ai_shield: aiShieldToggle.checked,
             indie_only: indieOnlyToggle.checked,
+            verify_links: verifyLinksToggle.checked,
           }),
         });
         const data = await resp.json();
@@ -680,6 +696,12 @@
     });
 
     indieOnlyToggle.addEventListener("change", () => {
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim());
+      }
+    });
+
+    verifyLinksToggle.addEventListener("change", () => {
       if (queryInput.value.trim() && lastSearchData) {
         runSearch(queryInput.value.trim());
       }

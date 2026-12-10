@@ -45,13 +45,63 @@ _WIKI_MODERN_SHARDS: tuple[str, ...] = (
     "20231101.en/train-00039-of-00041.parquet",
 )
 
-_FINEWEB_SHARDS: tuple[str, ...] = (
-    "sample/10BT/000_00000.parquet",
-    "sample/10BT/001_00000.parquet",
-    "sample/10BT/002_00000.parquet",
-    "sample/10BT/003_00000.parquet",
-    "sample/10BT/004_00000.parquet",
-    "sample/10BT/005_00000.parquet",
+_WEB_DUMP_ID = "CC-MAIN-2025-26"
+
+_FINEWEB_SHARDS: tuple[str, ...] = tuple(
+    [f"data/CC-MAIN-2025-26/000_{i:05d}.parquet" for i in range(15)]
+    + [f"data/CC-MAIN-2025-21/000_{i:05d}.parquet" for i in range(5)]
+)
+
+_LOW_TRUST_TLDS: tuple[str, ...] = (
+    ".info",
+    ".biz",
+    ".xyz",
+    ".top",
+    ".click",
+    ".loan",
+    ".ru",
+    ".tk",
+    ".ml",
+    ".ga",
+    ".cf",
+    ".gq",
+    ".pw",
+)
+
+_LEGACY_HOST_DOMAINS: frozenset[str] = frozenset(
+    {
+        "blogspot.com",
+        "tumblr.com",
+        "wordpress.com",
+        "wikia.com",
+        "fandom.com",
+        "weebly.com",
+        "wixsite.com",
+    }
+)
+
+_BAD_PATH_SEGMENTS: tuple[str, ...] = (
+    "/tag/",
+    "/tags/",
+    "/category/",
+    "/categories/",
+    "/author/",
+    "/page/",
+    "/search/",
+    "/archive/",
+    "/forum/",
+    "/thread/",
+    "/wp-content/",
+)
+
+_BAD_PATH_SUFFIXES: tuple[str, ...] = (".aspx", ".asp", ".cfm", ".cgi", ".jsp")
+
+_BAD_QUERY_MARKERS: tuple[str, ...] = (
+    "page_id=",
+    "quicktabs",
+    "utm_",
+    "replytocom=",
+    "sessionid=",
 )
 
 _WIKI_SKIP_PREFIXES: tuple[str, ...] = (
@@ -153,6 +203,9 @@ _BOILERPLATE_HINTS: tuple[str, ...] = (
     "https://",
     "menu",
     "breadcrumb",
+    "follow @",
+    "share this",
+    "tweet",
 )
 
 _SLUG_NOISE_SEGMENTS: frozenset[str] = frozenset(
@@ -175,6 +228,25 @@ _SLUG_NOISE_SEGMENTS: frozenset[str] = frozenset(
 
 _HEX_OR_NUM_RE = re.compile(r"^[0-9a-f\-]{4,}$", re.IGNORECASE)
 _UUID_LIKE_RE = re.compile(r"[0-9a-f]{8,}", re.IGNORECASE)
+_MONTH_NAME_RE = (
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)"
+)
+_DAY_NAME_RE = (
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+    r"|mon|tue|tues|wed|thu|thur|fri|sat|sun)"
+)
+_DATE_LINE_RE = re.compile(
+    rf"^(?:(?:{_DAY_NAME_RE}[\s,]+)?{_MONTH_NAME_RE}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:[\s,]+\d{{2,4}})?"
+    rf"|{_MONTH_NAME_RE}[\s,]+\d{{4}}"
+    rf"|\d{{1,2}}\s+{_MONTH_NAME_RE}[\s,]+\d{{2,4}}"
+    rf"|\d{{4}}[-/]\d{{1,2}}[-/]\d{{1,2}})[\s\.\-]*$",
+    re.IGNORECASE,
+)
+_BYLINE_DATE_RE = re.compile(
+    r"^by\s+[a-z\.\-\s]{2,40}\s+\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$",
+    re.IGNORECASE,
+)
 
 
 def sanitize_single_line(text: str) -> str:
@@ -222,9 +294,43 @@ def truncate_passage(text: str, max_chars: int = 1200) -> str:
     return clipped.strip()
 
 
+def is_clean_modern_web_url(url: str, domain: str) -> bool:
+    """Filter out legacy http://, low-trust TLDs, hosted blog rot, and archive/tag pagination."""
+    if not url.startswith("https://"):
+        return False
+    norm_dom = _strip_www(domain.lower())
+    if any(norm_dom.endswith(tld) for tld in _LOW_TRUST_TLDS):
+        return False
+    if _matches_domain_set(norm_dom, _WIKI_BLOCKED_DOMAINS):
+        return False
+    if _matches_domain_set(norm_dom, _LEGACY_HOST_DOMAINS):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    path_low = (parsed.path or "").lower()
+    if any(seg in path_low for seg in _BAD_PATH_SEGMENTS):
+        return False
+    if path_low.endswith(_BAD_PATH_SUFFIXES):
+        return False
+    query = (parsed.query or "").lower()
+    if len(query) > 20:
+        return False
+    if any(marker in query for marker in _BAD_QUERY_MARKERS):
+        return False
+    return not (query.startswith("s=") or "&s=" in query)
+
+
 def _is_boilerplate_line(line: str) -> bool:
     low = line.lower()
-    return any(hint in low for hint in _BOILERPLATE_HINTS)
+    if any(hint in low for hint in _BOILERPLATE_HINTS):
+        return True
+    if line.count("|") >= 2:
+        return True
+    if _DATE_LINE_RE.match(line.strip()) or _BYLINE_DATE_RE.match(line.strip()):
+        return True
+    return False
 
 
 def _is_good_headline(line: str) -> bool:
@@ -389,6 +495,7 @@ def build_sqlite_index(
     *,
     index_filename: str = "index.mrd2",
     embed_model: str = "Snowflake/snowflake-arctic-embed-m-v1.5",
+    web_dump: str = _WEB_DUMP_ID,
 ) -> dict[str, Any]:
     """Compress all rows in `docs.sqlite` + `embeddings.fp16.npy` into `index.mrd2` via Rust."""
     cdir = Path(corpus_dir)
@@ -481,6 +588,7 @@ def build_sqlite_index(
     bytes_per_page = round(total_index_bytes / max(1, n_rows), 3)
     manifest: dict[str, Any] = {
         "format": "sqlite_mrd2",
+        "web_dump": web_dump,
         "num_docs": n_rows,
         "dim": dim,
         "embed_model": embed_model,
@@ -598,9 +706,10 @@ def build_seed_corpus(
     batch_size: int = 384,
     dim: int = 256,
     embed_model: str = "Snowflake/snowflake-arctic-embed-m-v1.5",
-    min_fineweb_score: float = 3.0,
+    min_fineweb_score: float = 3.3,
     max_per_domain: int = 150,
     index_only: bool = False,
+    refresh_web_only: bool = False,
 ) -> dict[str, Any]:
     """Download, filter, embed, and compress the Epoch-0 clean seed corpus."""
     out_dir = Path(output_dir)
@@ -621,11 +730,56 @@ def build_seed_corpus(
 
     conn = init_sqlite_db(db_path, wal_mode=True)
     try:
+        progress: dict[str, Any] = {
+            "target_docs": target_docs,
+            "wiki_target": wiki_target,
+            "web_target": web_target,
+            "wiki_written": 0,
+            "web_written": 0,
+            "written_total": 0,
+            "wiki_shard_counts": {},
+            "completed_web_shards": [],
+            "web_dump": _WEB_DUMP_ID,
+            "phase": "download",
+        }
+        prior_dump = ""
+        if progress_path.is_file():
+            loaded_p = json.loads(progress_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_p, dict):
+                prior_dump = str(loaded_p.get("web_dump", ""))
+                progress.update(loaded_p)
+
+        if refresh_web_only:
+            w_cnt, w_min, w_max = conn.execute(
+                "SELECT COUNT(*), COALESCE(MIN(doc_id), 0), COALESCE(MAX(doc_id), -1) "
+                "FROM docs WHERE source = 'wikipedia';"
+            ).fetchone()
+            w_cnt = int(w_cnt)
+            if w_cnt <= 0 or int(w_min) != 0 or int(w_max) != (w_cnt - 1):
+                raise ValueError(
+                    "--refresh-web-only requires contiguous Wikipedia rows at doc_id 0..wiki_count-1"
+                )
+            if prior_dump != _WEB_DUMP_ID:
+                with conn:
+                    deleted = conn.execute("DELETE FROM docs WHERE source != 'wikipedia';").rowcount
+                (out_dir / ".meridian_link_cache.json").unlink(missing_ok=True)
+                progress["completed_web_shards"] = []
+                progress["web_dump"] = _WEB_DUMP_ID
+                _save_progress(progress_path, progress)
+                print(
+                    f"[refresh] cleared {deleted:,} legacy web pages; "
+                    f"keeping {w_cnt:,} Wikipedia pages at 0..{w_cnt - 1:,}.",
+                    flush=True,
+                )
+
         existing_docs = int(conn.execute("SELECT COUNT(*) FROM docs;").fetchone()[0])
         wiki_written = int(
             conn.execute("SELECT COUNT(*) FROM docs WHERE source = 'wikipedia';").fetchone()[0]
         )
         web_written = existing_docs - wiki_written
+        progress["wiki_written"] = wiki_written
+        progress["web_written"] = web_written
+        progress["written_total"] = existing_docs
 
         if emb_path.is_file() and existing_docs > 0:
             emb_mmap = np.lib.format.open_memmap(emb_path, mode="r+")
@@ -637,25 +791,6 @@ def build_seed_corpus(
             emb_mmap = np.lib.format.open_memmap(
                 emb_path, mode="w+", dtype=np.float16, shape=(target_docs, dim)
             )
-
-        progress: dict[str, Any] = {
-            "target_docs": target_docs,
-            "wiki_target": wiki_target,
-            "web_target": web_target,
-            "wiki_written": wiki_written,
-            "web_written": web_written,
-            "written_total": existing_docs,
-            "wiki_shard_counts": {},
-            "completed_web_shards": [],
-            "phase": "download",
-        }
-        if progress_path.is_file():
-            loaded_p = json.loads(progress_path.read_text(encoding="utf-8"))
-            if isinstance(loaded_p, dict):
-                progress.update(loaded_p)
-                progress["wiki_written"] = wiki_written
-                progress["web_written"] = web_written
-                progress["written_total"] = existing_docs
 
         seen_urls: set[str] = set()
         domain_counts: Counter[str] = Counter()
@@ -856,7 +991,7 @@ def build_seed_corpus(
                         if not url or url in seen_urls:
                             continue
                         dom = extract_domain(url)
-                        if dom is None or _matches_domain_set(dom, _WIKI_BLOCKED_DOMAINS):
+                        if dom is None or not is_clean_modern_web_url(url, dom):
                             continue
                         if domain_counts[dom] >= max_per_domain:
                             continue
@@ -921,12 +1056,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=384)
     parser.add_argument("--dim", type=int, default=256)
     parser.add_argument("--embed-model", type=str, default="Snowflake/snowflake-arctic-embed-m-v1.5")
-    parser.add_argument("--min-fineweb-score", type=float, default=3.0)
+    parser.add_argument("--min-fineweb-score", type=float, default=3.3)
     parser.add_argument("--max-per-domain", type=int, default=150)
     parser.add_argument(
         "--index-only",
         action="store_true",
         help="Rebuild index.mrd2 and manifest.json from an existing docs.sqlite + embeddings.fp16.npy.",
+    )
+    parser.add_argument(
+        "--refresh-web-only",
+        action="store_true",
+        help="Keep existing Wikipedia rows and replace only web pages with fresh mid-2025 https:// sites.",
     )
     args = parser.parse_args(argv)
 
@@ -941,6 +1081,7 @@ def main(argv: list[str] | None = None) -> int:
         min_fineweb_score=args.min_fineweb_score,
         max_per_domain=args.max_per_domain,
         index_only=args.index_only,
+        refresh_web_only=args.refresh_web_only,
     )
     sys.stdout.flush()
     return 0

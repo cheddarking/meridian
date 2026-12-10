@@ -36,6 +36,10 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                     "description": "Restrict results to zero-authority independent sites.",
                     "default": False,
                 },
+                "verify_links": {
+                    "type": "boolean",
+                    "description": "Check whether result URLs are live online and hide broken/dead pages.",
+                },
             },
             "required": ["query"],
         },
@@ -118,11 +122,13 @@ class McpProtocolHandler:
                 query = args.get("query", "")
                 if not isinstance(query, str) or not query.strip():
                     return self._error(req_id, -32602, "`query` must be a non-empty string")
+                raw_vl = args.get("verify_links")
                 payload = self.engine.search(
                     query,
                     top_k=int(args.get("top_k", 10)),
                     use_ai_shield=bool(args.get("use_ai_shield", True)),
                     indie_only=bool(args.get("indie_only", False)),
+                    verify_links=None if raw_vl is None else bool(raw_vl),
                 )
             elif name == "meridian_bookmark_domain":
                 domain = args.get("domain", "")

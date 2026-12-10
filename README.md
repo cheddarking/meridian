@@ -72,11 +72,14 @@ uv run python scripts/search_demo.py "how does photosynthesis work" --corpus dat
 ## Quickstart: 1,000,000-Page Clean Epoch-0 Seed Index & Browser App
 
 ```bash
-# Build 1,000,000 clean Wikipedia + FineWeb-Edu pages into SQLite + 80.5 MB MRD1 v2 index (resumable GPU build)
+# Build 1,000,000 clean Wikipedia + mid-2025 https:// FineWeb-Edu pages into SQLite + 80.2 MB MRD1 v2 index
 uv run python scripts/build_seed_corpus.py --output data/seed_1m --docs 1000000 --wiki-ratio 0.5 --chunk-size 20000 --batch-size 384
 
-# Search 1,000,000 pages from the CLI (fast unshielded Rust search ~15ms, or add --rerank for Engine 3 AI Spam Shield)
-uv run python scripts/search_demo.py "how do black holes form" --corpus data/seed_1m --top-k 5
+# Refresh only the 500,000 web pages to mid-2025 CC-MAIN-2025-26 while keeping existing Wikipedia articles
+uv run python scripts/build_seed_corpus.py --output data/seed_1m --docs 1000000 --wiki-ratio 0.5 --chunk-size 20000 --batch-size 384 --refresh-web-only
+
+# Search 1,000,000 pages from the CLI (verifies live URLs by default; pass --no-verify-links to skip HTTP check)
+uv run python scripts/search_demo.py "how do black holes form" --corpus data/seed_1m --top-k 5 --rerank
 
 # Launch the private local browser search UI (auto-prefers data/seed_1m when built)
 uv run python -m meridian_app.server --port 8787
@@ -121,12 +124,13 @@ meridian/
 ├── meridian_app/
 │   ├── __init__.py
 │   ├── engine.py                             # Thread-safe warm search engine + Grassroots bookmark store
+│   ├── link_health.py                        # SSRF-safe parallel HTTP live link verifier + disk cache
 │   ├── mcp_server.py                         # Zero-dependency JSON-RPC 2.0 stdio MCP tool server
 │   ├── server.py                             # Local ThreadingHTTPServer serving UI & /api/* JSON endpoints
 │   ├── static/
-│   │   └── index.html                        # Private browser search UI (AI Spam Shield & Indie controls)
+│   │   └── index.html                        # Private browser search UI (AI Shield, Indie & Live Link controls)
 │   └── tests/
-│       └── test_app.py                       # Offline tests for engine, XSS-safe UI, HTTP & MCP protocols
+│       └── test_app.py                       # Offline tests for engine, link health, XSS-safe UI, HTTP & MCP
 ├── oracle1/
 │   ├── __init__.py
 │   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader

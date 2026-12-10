@@ -14,6 +14,7 @@ from scripts.build_seed_corpus import (
     extract_domain,
     extract_web_title,
     init_sqlite_db,
+    is_clean_modern_web_url,
     should_keep_wikipedia_article,
 )
 
@@ -54,6 +55,31 @@ def test_wikipedia_filter_and_domain_extraction() -> None:
 
     assert extract_domain("https://www.Nature.COM/articles/s123") == "www.nature.com"
     assert extract_domain("ftp://bad.example/file") is None
+
+
+def test_modern_web_url_and_noise_title_filters() -> None:
+    assert is_clean_modern_web_url("https://science.example.org/2025/black-holes", "science.example.org")
+    assert not is_clean_modern_web_url("http://example.com/article", "example.com")
+    assert not is_clean_modern_web_url("https://spam.info/post", "spam.info")
+    assert not is_clean_modern_web_url("https://mirror.ru/page", "mirror.ru")
+    assert not is_clean_modern_web_url("https://old.org/article.aspx", "old.org")
+    assert not is_clean_modern_web_url("https://notes.tumblr.com/post/123", "notes.tumblr.com")
+    assert not is_clean_modern_web_url("https://blog.org/tag/astronomy/", "blog.org")
+    assert not is_clean_modern_web_url("https://site.org/?page_id=42", "site.org")
+
+    t_date = extract_web_title(
+        "Friday, October 12, 2012\nFollow @universetoday\nHow Binary Black Holes Form",
+        "https://astro.example.org/2025/binary-black-holes",
+        "astro.example.org",
+    )
+    assert t_date == "How Binary Black Holes Form"
+
+    t_pipe = extract_web_title(
+        "By Martyn Bull 26/05/2014\n|Institute||Home|\nThis article explains photosynthesis.",
+        "https://bio.example.org/2025/photosynthesis-explained",
+        "bio.example.org",
+    )
+    assert t_pipe == "Photosynthesis Explained"
 
 
 def test_apply_authority_tiers_and_sqlite_mrd2_roundtrip(tmp_path: Path) -> None:
