@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Meridian — Private Local Web Search</title>
+  <style>
+    :root {
+      --bg: #faf9f6;
+      --surface: #ffffff;
+      --border: #e4e4df;
+      --ink: #18181b;
+      --muted: #52525b;
+      --accent: #0f766e;
+      --accent-hover: #0d625b;
+      --accent-soft: #e6f4f2;
+      --indie-bg: #fef3c7;
+      --indie-ink: #92400e;
+      --trust-bg: #e0f2fe;
+      --trust-ink: #075985;
+      --warn-bg: #fee2e2;
+      --warn-ink: #991b1b;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.55;
+    }
+
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .brand-title {
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0;
+      color: var(--ink);
+    }
+
+    .brand-sub {
+      margin: 2px 0 0;
+      font-size: 0.94rem;
+      color: var(--muted);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #16a34a;
+      display: inline-block;
+    }
+
+    .status-dot.warming {
+      background: #d97706;
+    }
+
+    .status-dot.error {
+      background: #dc2626;
+    }
+
+    .search-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 2px 10px rgba(24, 24, 27, 0.04);
+      margin-bottom: 20px;
+    }
+
+    .search-row {
+      display: flex;
+      gap: 10px;
+    }
+
+    .search-input {
+      flex: 1;
+      font-size: 1.05rem;
+      padding: 12px 15px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--ink);
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .search-input:focus {
+      border-color: var(--accent);
+    }
+
+    .search-btn {
+      background: var(--accent);
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 0 22px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .search-btn:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .search-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 18px;
+      margin-top: 14px;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      user-select: none;
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .samples-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .chip-btn {
+      background: #f4f4f0;
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+
+    .chip-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+
+    .trusted-bar {
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .trusted-bar.visible {
+      display: flex;
+    }
+
+    .trusted-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--trust-bg);
+      color: var(--trust-ink);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-weight: 500;
+    }
+
+    .trusted-remove {
+      border: none;
+      background: none;
+      color: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 0.95rem;
+    }
+
+    .meta-bar {
+      min-height: 24px;
+      margin: 6px 2px 14px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .results-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .card-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .domain-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .domain-name {
+      font-weight: 600;
+      font-size: 0.98rem;
+      color: var(--ink);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+
+    .badge-indie {
+      background: var(--indie-bg);
+      color: var(--indie-ink);
+    }
+
+    .badge-trusted {
+      background: var(--trust-bg);
+      color: var(--trust-ink);
+    }
+
+    .badge-orig {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .badge-warn {
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+
+    .trust-btn {
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 4px 11px;
+      font-size: 0.83rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .trust-btn.trusted {
+      background: var(--trust-bg);
+      color: var(--trust-ink);
+      border-color: #bae6fd;
+    }
+
+    .result-url {
+      display: block;
+      font-size: 0.84rem;
+      color: var(--accent);
+      text-decoration: none;
+      margin-bottom: 8px;
+      word-break: break-all;
+    }
+
+    .result-url:hover {
+      text-decoration: underline;
+    }
+
+    .snippet {
+      margin: 0;
+      font-size: 0.94rem;
+      color: #27272a;
+    }
+
+    .empty-state {
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      padding: 28px 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 class="brand-title">Meridian Search</h1>
+        <p class="brand-sub">Private, ad-free web search running on your computer — built to lift small honest websites and filter AI spam.</p>
+      </div>
+      <div class="status-pill" id="statusPill">
+        <span class="status-dot warming" id="statusDot"></span>
+        <span id="statusText">Loading search status...</span>
+      </div>
+    </header>
+
+    <section class="search-box">
+      <form class="search-row" id="searchForm">
+        <input
+          id="queryInput"
+          class="search-input"
+          type="text"
+          placeholder="Ask any question (e.g. how does photosynthesis work)..."
+          autocomplete="off"
+          required
+        />
+        <button id="searchBtn" class="search-btn" type="submit">Search</button>
+      </form>
+
+      <div class="controls-row">
+        <label class="toggle-label" title="Checks pages with our local AI spam and trick filter before showing final results.">
+          <input type="checkbox" id="aiShieldToggle" checked />
+          AI Spam Shield (blocks slop &amp; hidden page tricks)
+        </label>
+        <label class="toggle-label" title="Show only small independent blogs and sites with zero big-company backlinks.">
+          <input type="checkbox" id="indieOnlyToggle" />
+          Small Indie Sites Only
+        </label>
+      </div>
+
+      <div class="samples-row">
+        <span>Try:</span>
+        <button type="button" class="chip-btn" data-sample="what is the meaning of life">what is the meaning of life</button>
+        <button type="button" class="chip-btn" data-sample="how does photosynthesis work">how does photosynthesis work</button>
+        <button type="button" class="chip-btn" data-sample="how do black holes form">how do black holes form</button>
+        <button type="button" class="chip-btn" data-sample="beginner guide to gardening">beginner guide to gardening</button>
+      </div>
+
+      <div class="trusted-bar" id="trustedBar"></div>
+    </section>
+
+    <div class="meta-bar" id="metaBar"></div>
+    <main class="results-list" id="resultsList">
+      <div class="empty-state">
+        Type any question above and press <strong>Search</strong>. Your personal trusted sites stay private on your hard drive.
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const queryInput = document.getElementById("queryInput");
+    const searchForm = document.getElementById("searchForm");
+    const searchBtn = document.getElementById("searchBtn");
+    const aiShieldToggle = document.getElementById("aiShieldToggle");
+    const indieOnlyToggle = document.getElementById("indieOnlyToggle");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const trustedBar = document.getElementById("trustedBar");
+    const metaBar = document.getElementById("metaBar");
+    const resultsList = document.getElementById("resultsList");
+
+    let lastSearchData = null;
+
+    function formatBytesMb(bytes) {
+      return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    }
+
+    function renderBookmarks(bookmarks) {
+      trustedBar.replaceChildren();
+      if (!bookmarks || bookmarks.length === 0) {
+        trustedBar.classList.remove("visible");
+        return;
+      }
+      trustedBar.classList.add("visible");
+      const label = document.createElement("span");
+      label.textContent = "Trusted sites (" + bookmarks.length + "):";
+      trustedBar.appendChild(label);
+
+      for (const dom of bookmarks) {
+        const chip = document.createElement("span");
+        chip.className = "trusted-chip";
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = dom;
+        chip.appendChild(nameSpan);
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "trusted-remove";
+        rmBtn.textContent = "×";
+        rmBtn.title = "Remove " + dom + " from your trusted sites";
+        rmBtn.addEventListener("click", () => toggleBookmark(dom, true));
+        chip.appendChild(rmBtn);
+
+        trustedBar.appendChild(chip);
+      }
+    }
+
+    async function refreshStatus() {
+      try {
+        const resp = await fetch("/api/status");
+        if (!resp.ok) return;
+        const st = await resp.json();
+        const countStr = Number(st.num_docs || 0).toLocaleString();
+        const sizeStr = formatBytesMb(st.total_index_bytes || 0);
+        let stateMsg = "Warm AI Ready";
+        statusDot.classList.remove("warming", "error");
+        if (st.warmup_state === "warming" || st.warmup_state === "idle") {
+          statusDot.classList.add("warming");
+          stateMsg = "Warming up AI shield...";
+          setTimeout(refreshStatus, 1500);
+        } else if (st.warmup_state === "error") {
+          statusDot.classList.add("error");
+          stateMsg = "AI warmup issue";
+        }
+        statusText.textContent = countStr + " pages · " + sizeStr + " index · " + stateMsg;
+        renderBookmarks(st.bookmarks || []);
+      } catch (_) {
+        statusDot.classList.add("error");
+        statusText.textContent = "Offline";
+      }
+    }
+
+    async function toggleBookmark(domain, currentlyBookmarked) {
+      const method = currentlyBookmarked ? "DELETE" : "POST";
+      const resp = await fetch("/api/bookmarks", {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain }),
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderBookmarks(data.bookmarks || []);
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim());
+      }
+    }
+
+    function renderResults(data) {
+      lastSearchData = data;
+      const t = data.timings || {};
+      const rustMs = Number(t.rust_search_ms || 0).toFixed(1);
+      const aiMs = Number(t.ai_shield_ms || 0).toFixed(0);
+      const docsStr = Number(data.total_docs || 0).toLocaleString();
+      let timingMsg = "Searched " + docsStr + " pages in " + rustMs + " ms";
+      if (data.use_ai_shield) {
+        timingMsg += " · AI Spam Shield checked in " + aiMs + " ms";
+      } else {
+        timingMsg += " · AI Spam Shield off";
+      }
+      metaBar.textContent = timingMsg;
+
+      resultsList.replaceChildren();
+      const items = data.results || [];
+      if (items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "No matching pages found with the current filters. Try turning off Small Indie Sites Only or trying broader words.";
+        resultsList.appendChild(empty);
+        return;
+      }
+
+      for (const item of items) {
+        const card = document.createElement("article");
+        card.className = "card";
+
+        const top = document.createElement("div");
+        top.className = "card-top";
+
+        const left = document.createElement("div");
+        left.className = "domain-group";
+
+        const domSpan = document.createElement("span");
+        domSpan.className = "domain-name";
+        domSpan.textContent = item.rank + ". " + item.domain;
+        left.appendChild(domSpan);
+
+        if (item.is_indie) {
+          const b = document.createElement("span");
+          b.className = "badge badge-indie";
+          b.textContent = "Small Indie Site";
+          left.appendChild(b);
+        }
+        if (item.is_bookmarked) {
+          const b = document.createElement("span");
+          b.className = "badge badge-trusted";
+          b.textContent = "Trusted by You";
+          left.appendChild(b);
+        }
+        if (Number(item.originality_score || 0) >= 0.72) {
+          const b = document.createElement("span");
+          b.className = "badge badge-orig";
+          b.textContent = "High Originality";
+          left.appendChild(b);
+        }
+        if (item.injection_flagged) {
+          const b = document.createElement("span");
+          b.className = "badge badge-warn";
+          b.textContent = "Blocked Page Trick";
+          left.appendChild(b);
+        }
+
+        const trustBtn = document.createElement("button");
+        trustBtn.type = "button";
+        trustBtn.className = item.is_bookmarked ? "trust-btn trusted" : "trust-btn";
+        trustBtn.textContent = item.is_bookmarked ? "★ Trusted" : "☆ Trust Site";
+        trustBtn.addEventListener("click", () =>
+          toggleBookmark(item.normalized_domain || item.domain, Boolean(item.is_bookmarked))
+        );
+
+        top.appendChild(left);
+        top.appendChild(trustBtn);
+        card.appendChild(top);
+
+        if (typeof item.url === "string" && (item.url.startsWith("https://") || item.url.startsWith("http://"))) {
+          const link = document.createElement("a");
+          link.className = "result-url";
+          link.href = item.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = item.url;
+          card.appendChild(link);
+        }
+
+        const p = document.createElement("p");
+        p.className = "snippet";
+        p.textContent = item.snippet || "";
+        card.appendChild(p);
+
+        resultsList.appendChild(card);
+      }
+    }
+
+    async function runSearch(qText) {
+      if (!qText) return;
+      searchBtn.disabled = true;
+      searchBtn.textContent = "Searching...";
+      metaBar.textContent = "Searching local index...";
+      try {
+        const resp = await fetch("/api/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: qText,
+            top_k: 10,
+            use_ai_shield: aiShieldToggle.checked,
+            indie_only: indieOnlyToggle.checked,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          metaBar.textContent = data.error || "Search error";
+          return;
+        }
+        renderResults(data);
+        refreshStatus();
+      } catch (err) {
+        metaBar.textContent = "Could not reach local Meridian server.";
+      } finally {
+        searchBtn.disabled = false;
+        searchBtn.textContent = "Search";
+      }
+    }
+
+    searchForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      runSearch(queryInput.value.trim());
+    });
+
+    for (const btn of document.querySelectorAll("[data-sample]")) {
+      btn.addEventListener("click", () => {
+        const q = btn.getAttribute("data-sample") || "";
+        queryInput.value = q;
+        runSearch(q);
+      });
+    }
+
+    aiShieldToggle.addEventListener("change", () => {
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim());
+      }
+    });
+
+    indieOnlyToggle.addEventListener("change", () => {
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim());
+      }
+    });
+
+    refreshStatus();
+  </script>
+</body>
+</html>

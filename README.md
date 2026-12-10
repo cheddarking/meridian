@@ -69,6 +69,17 @@ uv run python -m oracle3.rust_bridge --json
 uv run python scripts/search_demo.py "how does photosynthesis work" --corpus data/real_50k --rerank
 ```
 
+## Quickstart: Local Browser Search Web App & Stdio MCP Server
+
+```bash
+# Launch the private local browser search UI (warms AI models cleanly in memory)
+uv run python -m meridian_app.server --corpus data/real_50k --port 8787
+# Open http://127.0.0.1:8787 in your browser
+
+# Or attach Meridian to any MCP-compatible local coding/research assistant over stdio
+uv run python -m meridian_app.mcp_server --corpus data/real_50k
+```
+
 ## Repository Structure
 
 ```text
@@ -101,6 +112,15 @@ meridian/
 │   ├── README.md                             # Runbooks for Oracle #1, OpenEvolve, ShinkaEvolve, Harness²
 │   ├── openevolve_config.yaml                # OpenEvolve MAP-Elites config targeting oracle1/
 │   └── shinkaevolve_config.yaml              # ShinkaEvolve config targeting oracle1/
+├── meridian_app/
+│   ├── __init__.py
+│   ├── engine.py                             # Thread-safe warm search engine + Grassroots bookmark store
+│   ├── mcp_server.py                         # Zero-dependency JSON-RPC 2.0 stdio MCP tool server
+│   ├── server.py                             # Local ThreadingHTTPServer serving UI & /api/* JSON endpoints
+│   ├── static/
+│   │   └── index.html                        # Private browser search UI (AI Spam Shield & Indie controls)
+│   └── tests/
+│       └── test_app.py                       # Offline tests for engine, XSS-safe UI, HTTP & MCP protocols
 ├── oracle1/
 │   ├── __init__.py
 │   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader

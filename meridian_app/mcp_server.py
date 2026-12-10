@@ -1,0 +1,190 @@
+"""Zero-dependency JSON-RPC 2.0 stdio MCP server for local AI agents."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from meridian_app.engine import MeridianSearchEngine
+
+_TOOL_DEFS: list[dict[str, Any]] = [
+    {
+        "name": "meridian_search",
+        "description": (
+            "Search the local Meridian decentralized web index using Rust compression "
+            "and optional local AI Spam Shield + prompt-injection protection."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Plain-English or exact keyword query."},
+                "top_k": {
+                    "type": "integer",
+                    "description": "Number of results to return (1-50, default 10).",
+                    "default": 10,
+                },
+                "use_ai_shield": {
+                    "type": "boolean",
+                    "description": "Enable Layer-4 Engine 3 AI spam & prompt-injection filtering.",
+                    "default": True,
+                },
+                "indie_only": {
+                    "type": "boolean",
+                    "description": "Restrict results to zero-authority independent sites.",
+                    "default": False,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "meridian_bookmark_domain",
+        "description": (
+            "Add or remove a trusted domain in your local Meridian Grassroots Trust Lens "
+            "so trusted sites get boosted organically in future searches."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "domain": {"type": "string", "description": "Domain name to trust or remove."},
+                "remove": {
+                    "type": "boolean",
+                    "description": "Set true to remove the domain instead of adding it.",
+                    "default": False,
+                },
+            },
+            "required": ["domain"],
+        },
+    },
+    {
+        "name": "meridian_status",
+        "description": "Inspect loaded Meridian corpus stats, index footprint, warmup state, and bookmarks.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+class McpProtocolHandler:
+    """Pure JSON-RPC 2.0 Model Context Protocol dispatcher over a `MeridianSearchEngine`."""
+
+    def __init__(self, engine: MeridianSearchEngine) -> None:
+        self.engine = engine
+
+    def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        req_id = req.get("id")
+        method = req.get("method")
+        params = req.get("params") or {}
+
+        if not isinstance(method, str):
+            return self._error(req_id, -32600, "Invalid Request: missing method")
+
+        if method == "notifications/initialized" or method.startswith("notifications/"):
+            return None
+
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "meridian-search", "version": "0.1.0"},
+                },
+            }
+
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": _TOOL_DEFS}}
+
+        if method == "tools/call":
+            if not isinstance(params, dict):
+                return self._error(req_id, -32602, "Invalid params")
+            name = params.get("name")
+            args = params.get("arguments") or {}
+            if not isinstance(name, str) or not isinstance(args, dict):
+                return self._error(req_id, -32602, "Invalid tool call arguments")
+            return self._dispatch_tool(req_id, name, args)
+
+        return self._error(req_id, -32601, f"Method not found: {method}")
+
+    def _dispatch_tool(self, req_id: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            if name == "meridian_search":
+                query = args.get("query", "")
+                if not isinstance(query, str) or not query.strip():
+                    return self._error(req_id, -32602, "`query` must be a non-empty string")
+                payload = self.engine.search(
+                    query,
+                    top_k=int(args.get("top_k", 10)),
+                    use_ai_shield=bool(args.get("use_ai_shield", True)),
+                    indie_only=bool(args.get("indie_only", False)),
+                )
+            elif name == "meridian_bookmark_domain":
+                domain = args.get("domain", "")
+                if not isinstance(domain, str) or not domain.strip():
+                    return self._error(req_id, -32602, "`domain` must be a non-empty string")
+                if bool(args.get("remove", False)):
+                    bms = self.engine.remove_bookmark(domain)
+                else:
+                    bms = self.engine.add_bookmark(domain)
+                payload = {"bookmarks": bms}
+            elif name == "meridian_status":
+                payload = self.engine.status()
+            else:
+                return self._error(req_id, -32601, f"Unknown tool: {name}")
+        except (ValueError, TypeError) as exc:
+            return self._error(req_id, -32602, str(exc))
+
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+            },
+        }
+
+    @staticmethod
+    def _error(req_id: Any, code: int, message: str) -> dict[str, Any]:
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": code, "message": message},
+        }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run Meridian local stdio MCP server.")
+    parser.add_argument("--corpus", type=Path, default=Path("data/real_50k"))
+    args = parser.parse_args(argv)
+
+    engine = MeridianSearchEngine.from_corpus_dir(args.corpus)
+    handler = McpProtocolHandler(engine)
+    try:
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+                if not isinstance(msg, dict):
+                    resp = McpProtocolHandler._error(None, -32600, "Invalid Request")
+                else:
+                    resp = handler.handle_request(msg)
+            except json.JSONDecodeError as exc:
+                resp = McpProtocolHandler._error(None, -32700, f"Parse error: {exc}")
+
+            if resp is not None:
+                sys.stdout.write(json.dumps(resp) + "\n")
+                sys.stdout.flush()
+    finally:
+        engine.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

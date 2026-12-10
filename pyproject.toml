@@ -24,10 +24,10 @@ scale = [
 ]
 
 [tool.setuptools]
-packages = ["oracle1", "oracle2", "oracle3"]
+packages = ["oracle1", "oracle2", "oracle3", "meridian_app"]
 
 [tool.pytest.ini_options]
-testpaths = ["oracle1/tests", "oracle2/tests", "oracle3/tests"]
+testpaths = ["oracle1/tests", "oracle2/tests", "oracle3/tests", "meridian_app/tests"]
 pythonpath = ["."]
 addopts = "-q"
 
