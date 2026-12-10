@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     engine = MeridianSearchEngine.from_corpus_dir(corpus_dir)
     load_ms = (time.perf_counter() - t0) * 1000.0
     try:
+        st = engine.status()
         res = engine.search(
             args.query,
             top_k=max(1, args.top_k),
@@ -56,7 +57,10 @@ def main(argv: list[str] | None = None) -> int:
             f" | link_check={t['link_check_ms']:.0f}ms "
             f"(hid {res.get('dead_links_hidden', 0)} dead)"
         )
-    print(f"Query: {args.query!r} | corpus={corpus_dir} ({res['total_docs']:,} pages) | {timing}\n")
+    slice_info = f", {st['num_shards']} slices" if st.get("sharded") else ""
+    print(
+        f"Query: {args.query!r} | corpus={corpus_dir} ({res['total_docs']:,} pages{slice_info}) | {timing}\n"
+    )
 
     for item in res["results"]:
         badges: list[str] = []

@@ -488,7 +488,9 @@
           statusDot.classList.add("error");
           stateMsg = "AI warmup issue";
         }
-        statusText.textContent = countStr + " pages · " + sizeStr + " index · " + stateMsg;
+        const sliceMsg = st.sharded ? " · " + st.num_shards + " slices" : "";
+        statusText.textContent =
+          countStr + " pages" + sliceMsg + " · " + sizeStr + " index · " + stateMsg;
         renderBookmarks(st.bookmarks || []);
       } catch (_) {
         statusDot.classList.add("error");

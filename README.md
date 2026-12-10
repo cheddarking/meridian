@@ -78,10 +78,16 @@ uv run python scripts/build_seed_corpus.py --output data/seed_1m --docs 1000000 
 # Refresh only the 500,000 web pages to mid-2025 CC-MAIN-2025-26 while keeping existing Wikipedia articles
 uv run python scripts/build_seed_corpus.py --output data/seed_1m --docs 1000000 --wiki-ratio 0.5 --chunk-size 20000 --batch-size 384 --refresh-web-only
 
-# Search 1,000,000 pages from the CLI (verifies live URLs by default; pass --no-verify-links to skip HTTP check)
-uv run python scripts/search_demo.py "how do black holes form" --corpus data/seed_1m --top-k 5 --rerank
+# Split an existing SQLite corpus into K independent MRD2 slices + Tier-0B Semantic Atlas (~2 min on 1M)
+uv run python scripts/build_sharded_seed.py --output data/seed_1m --shard-only --num-shards 4 --shard-probe 2
 
-# Launch the private local browser search UI (auto-prefers data/seed_1m when built)
+# Scale cleanly to 10,000,000 pages (bootstrapped from data/seed_1m, auto-cleaning temp shard downloads)
+uv run python scripts/build_sharded_seed.py --output data/seed_10m --seed-from data/seed_1m --docs 10000000 --num-shards 16 --shard-probe 3
+
+# Search 1,000,000–10,000,000 pages from the CLI (verifies live URLs by default; pass --no-verify-links to skip HTTP check)
+uv run python scripts/search_demo.py "how do black holes form" --top-k 5 --rerank
+
+# Launch the private local browser search UI (auto-prefers data/seed_10m when built, then data/seed_1m)
 uv run python -m meridian_app.server --port 8787
 # Open http://127.0.0.1:8787 in your browser
 
@@ -127,10 +133,12 @@ meridian/
 │   ├── link_health.py                        # SSRF-safe parallel HTTP live link verifier + disk cache
 │   ├── mcp_server.py                         # Zero-dependency JSON-RPC 2.0 stdio MCP tool server
 │   ├── server.py                             # Local ThreadingHTTPServer serving UI & /api/* JSON endpoints
+│   ├── sharded_index.py                      # Tier-0B Semantic Atlas router + lazy multi-shard MRD2 builder/loader
 │   ├── static/
 │   │   └── index.html                        # Private browser search UI (AI Shield, Indie & Live Link controls)
 │   └── tests/
-│       └── test_app.py                       # Offline tests for engine, link health, XSS-safe UI, HTTP & MCP
+│       ├── test_app.py                       # Offline tests for engine, link health, XSS-safe UI, HTTP & MCP
+│       └── test_sharded.py                   # Offline tests for multi-slice atlas, lazy LRU cache & bootstrap
 ├── oracle1/
 │   ├── __init__.py
 │   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
@@ -177,6 +185,7 @@ meridian/
 └── scripts/
     ├── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
     ├── build_seed_corpus.py                  # Resumable 1M clean Wikipedia + FineWeb-Edu SQLite + MRD2 builder
+    ├── build_sharded_seed.py                 # Disk-safe 10M multi-slice Wikipedia + 2025 HTTPS Atlas builder
     └── search_demo.py                        # Local CLI search powered by Rust meridian-compress (+ --rerank)
 ```
 
