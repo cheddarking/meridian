@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from meridian_app.engine import MeridianSearchEngine
+from meridian_app.engine import MeridianSearchEngine, default_corpus_dir
 
 _TOOL_DEFS: list[dict[str, Any]] = [
     {
@@ -159,10 +159,11 @@ class McpProtocolHandler:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run Meridian local stdio MCP server.")
-    parser.add_argument("--corpus", type=Path, default=Path("data/real_50k"))
+    parser.add_argument("--corpus", type=Path, default=None)
     args = parser.parse_args(argv)
 
-    engine = MeridianSearchEngine.from_corpus_dir(args.corpus)
+    corpus_dir = args.corpus if args.corpus is not None else default_corpus_dir()
+    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir)
     handler = McpProtocolHandler(engine)
     try:
         for raw_line in sys.stdin:

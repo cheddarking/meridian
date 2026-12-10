@@ -118,7 +118,7 @@ def _u8_ptr(arr: np.ndarray) -> ctypes.POINTER(ctypes.c_uint8):
 
 
 class MeridianIndex:
-    """Oracle #1 compatible wrapper backed by Rust `meridian-compress` (`MRD1` v1)."""
+    """Oracle #1 compatible wrapper backed by Rust `meridian-compress` (`MRD1` v1 & v2)."""
 
     def __init__(self, handle: int, dim: int) -> None:
         self._handle: int | None = handle
@@ -148,6 +148,56 @@ class MeridianIndex:
             self._handle = None
 
     @classmethod
+    def build_from_arrays(
+        cls,
+        *,
+        doc_ids: np.ndarray,
+        authorities: np.ndarray,
+        embeddings: np.ndarray,
+        urls_data: np.ndarray,
+        urls_offsets: np.ndarray,
+        domains_data: np.ndarray,
+        domains_offsets: np.ndarray,
+        texts_data: np.ndarray,
+        texts_offsets: np.ndarray,
+    ) -> MeridianIndex:
+        """Build a compressed Rust index directly from contiguous numpy buffers."""
+        doc_ids_c = np.ascontiguousarray(doc_ids, dtype=np.uint32)
+        authorities_c = np.ascontiguousarray(authorities, dtype=np.float32)
+        embs_c = np.ascontiguousarray(embeddings, dtype=np.float32)
+        u_buf = np.ascontiguousarray(urls_data, dtype=np.uint8)
+        u_off = np.ascontiguousarray(urls_offsets, dtype=np.uint64)
+        d_buf = np.ascontiguousarray(domains_data, dtype=np.uint8)
+        d_off = np.ascontiguousarray(domains_offsets, dtype=np.uint64)
+        t_buf = np.ascontiguousarray(texts_data, dtype=np.uint8)
+        t_off = np.ascontiguousarray(texts_offsets, dtype=np.uint64)
+
+        if embs_c.ndim != 2 or embs_c.shape[0] == 0:
+            raise ValueError("embeddings must be a non-empty 2D float32 array")
+        n, dim = int(embs_c.shape[0]), int(embs_c.shape[1])
+        if doc_ids_c.shape != (n,) or authorities_c.shape != (n,):
+            raise ValueError("doc_ids and authorities must have length matching embeddings rows")
+        if u_off.shape != (n + 1,) or d_off.shape != (n + 1,) or t_off.shape != (n + 1,):
+            raise ValueError("string offset arrays must have length n + 1")
+
+        handle = _LIB.meridian_index_build(
+            n,
+            dim,
+            doc_ids_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+            authorities_c.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            embs_c.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            _u8_ptr(u_buf),
+            u_off.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
+            _u8_ptr(d_buf),
+            d_off.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
+            _u8_ptr(t_buf),
+            t_off.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
+        )
+        if not handle:
+            raise RuntimeError("Rust meridian_index_build returned null handle")
+        return cls(handle, dim)
+
+    @classmethod
     def build(cls, docs: Sequence[CrawlDocument], dim: int = 256) -> MeridianIndex:
         """Build a compressed index directly in Rust using only `CrawlDocument` fields."""
         n = len(docs)
@@ -165,25 +215,20 @@ class MeridianIndex:
         _dj, d_buf, d_off = _pack_strs([d.domain for d in docs])
         _tj, t_buf, t_off = _pack_strs([d.text for d in docs])
 
-        handle = _LIB.meridian_index_build(
-            n,
-            dim,
-            doc_ids.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-            authorities.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-            embs.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-            _u8_ptr(u_buf),
-            u_off.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
-            _u8_ptr(d_buf),
-            d_off.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
-            _u8_ptr(t_buf),
-            t_off.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
+        return cls.build_from_arrays(
+            doc_ids=doc_ids,
+            authorities=authorities,
+            embeddings=embs,
+            urls_data=u_buf,
+            urls_offsets=u_off,
+            domains_data=d_buf,
+            domains_offsets=d_off,
+            texts_data=t_buf,
+            texts_offsets=t_off,
         )
-        if not handle:
-            raise RuntimeError("Rust meridian_index_build returned null handle")
-        return cls(handle, dim)
 
     def serialize(self) -> bytes:
-        """Serialize the Rust index into an exact RFC-001 `MRD1` byte blob."""
+        """Serialize the Rust index into an RFC-001 `MRD1` (v1 or v2) byte blob."""
         if not self._handle:
             raise RuntimeError("Index handle already freed")
         out_ptr = ctypes.POINTER(ctypes.c_uint8)()
@@ -202,9 +247,11 @@ class MeridianIndex:
 
     @classmethod
     def deserialize(cls, blob: bytes) -> MeridianIndex:
-        """Reconstruct a ready-to-query Rust `MeridianIndex` from `MRD1` bytes."""
+        """Reconstruct a ready-to-query Rust `MeridianIndex` from `MRD1` (v1 or v2) bytes."""
         if len(blob) < 43:
             raise ValueError("Serialized MeridianIndex blob too short")
+        if len(blob) >= 5 and blob[4] == 2 and len(blob) < 45:
+            raise ValueError("Serialized MeridianIndex v2 blob too short")
         arr = np.frombuffer(blob, dtype=np.uint8)
         dim = int(np.frombuffer(blob[9:13], dtype="<u4")[0])
         handle = _LIB.meridian_index_deserialize(

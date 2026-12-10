@@ -275,6 +275,11 @@
       font-weight: 600;
     }
 
+    .badge-wiki {
+      background: #e2e8f0;
+      color: #1e293b;
+    }
+
     .badge-indie {
       background: var(--indie-bg);
       color: var(--indie-ink);
@@ -312,9 +317,24 @@
       border-color: #bae6fd;
     }
 
+    .result-title {
+      display: block;
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: #111827;
+      text-decoration: none;
+      margin: 4px 0 3px;
+      line-height: 1.35;
+    }
+
+    a.result-title:hover {
+      text-decoration: underline;
+      color: var(--accent);
+    }
+
     .result-url {
       display: block;
-      font-size: 0.84rem;
+      font-size: 0.82rem;
       color: var(--accent);
       text-decoration: none;
       margin-bottom: 8px;
@@ -525,6 +545,12 @@
         domSpan.textContent = item.rank + ". " + item.domain;
         left.appendChild(domSpan);
 
+        if (item.source === "wikipedia") {
+          const b = document.createElement("span");
+          b.className = "badge badge-wiki";
+          b.textContent = "Wikipedia";
+          left.appendChild(b);
+        }
         if (item.is_indie) {
           const b = document.createElement("span");
           b.className = "badge badge-indie";
@@ -562,13 +588,35 @@
         top.appendChild(trustBtn);
         card.appendChild(top);
 
-        if (typeof item.url === "string" && (item.url.startsWith("https://") || item.url.startsWith("http://"))) {
+        const safeUrl =
+          typeof item.url === "string" && (item.url.startsWith("https://") || item.url.startsWith("http://"))
+            ? item.url
+            : "";
+        const titleText = item.title || item.domain || "";
+        if (titleText) {
+          if (safeUrl) {
+            const titleLink = document.createElement("a");
+            titleLink.className = "result-title";
+            titleLink.href = safeUrl;
+            titleLink.target = "_blank";
+            titleLink.rel = "noopener noreferrer";
+            titleLink.textContent = titleText;
+            card.appendChild(titleLink);
+          } else {
+            const titleSpan = document.createElement("span");
+            titleSpan.className = "result-title";
+            titleSpan.textContent = titleText;
+            card.appendChild(titleSpan);
+          }
+        }
+
+        if (safeUrl) {
           const link = document.createElement("a");
           link.className = "result-url";
-          link.href = item.url;
+          link.href = safeUrl;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
-          link.textContent = item.url;
+          link.textContent = safeUrl;
           card.appendChild(link);
         }
 

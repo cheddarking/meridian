@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from meridian_app.engine import MeridianSearchEngine
+from meridian_app.engine import MeridianSearchEngine, default_corpus_dir
 
 _STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 _MAX_BODY_BYTES = 1_048_576
@@ -143,7 +143,7 @@ def create_server(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Start the local Meridian web search server.")
-    parser.add_argument("--corpus", type=Path, default=Path("data/real_50k"))
+    parser.add_argument("--corpus", type=Path, default=None)
     parser.add_argument("--host", type=str, default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument(
@@ -153,7 +153,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    engine = MeridianSearchEngine.from_corpus_dir(args.corpus)
+    corpus_dir = args.corpus if args.corpus is not None else default_corpus_dir()
+    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir)
     server = create_server(engine, host=args.host, port=args.port)
     bound_host, bound_port = server.server_address
     print(

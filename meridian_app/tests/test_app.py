@@ -15,6 +15,7 @@ from meridian_app.mcp_server import McpProtocolHandler
 from meridian_app.server import create_server
 from oracle1.corpus import generate_benchmark
 from oracle1.rust_rank_bridge import RustEpistemicReranker
+from scripts.build_seed_corpus import apply_authority_tiers, build_sqlite_index, init_sqlite_db
 
 
 def _build_offline_engine(tmp_path: Path) -> MeridianSearchEngine:
@@ -100,6 +101,7 @@ def test_http_server_endpoints_and_xss_safe_html(tmp_path: Path) -> None:
             assert resp.status == 200
             html = resp.read().decode("utf-8")
             assert "Meridian Search" in html
+            assert "result-title" in html
             # Ensure DOM rendering never injects result text via unsafe innerHTML
             assert "innerHTML" not in html
 
@@ -213,5 +215,80 @@ def test_mcp_jsonrpc_stdio_protocol(tmp_path: Path) -> None:
         )
         assert unknown_resp is not None
         assert unknown_resp["error"]["code"] == -32601
+    finally:
+        eng.close()
+
+
+def test_sqlite_corpus_engine_startup_and_titled_search(tmp_path: Path) -> None:
+    ds = generate_benchmark(num_docs=120, num_queries=10, dim=64, seed=23)
+    corpus_dir = tmp_path / "seed_sqlite"
+    corpus_dir.mkdir(parents=True, exist_ok=True)
+    emb_path = corpus_dir / "embeddings.fp16.npy"
+    emb_mm = np.lib.format.open_memmap(emb_path, mode="w+", dtype=np.float16, shape=(120, 64))
+    conn = init_sqlite_db(corpus_dir / "docs.sqlite", wal_mode=True)
+    indie_pos = 0
+    try:
+        rows = []
+        for i, doc in enumerate(ds.documents):
+            emb_mm[i] = np.asarray(doc.embedding, dtype=np.float16)
+            if doc.archetype == "indie_gem":
+                indie_pos = i
+                dom = f"honest-garden-{i}.net"
+                src = "web"
+                title = f"Backyard Notebook Study {i}"
+            elif i % 3 == 0:
+                dom = "en.wikipedia.org"
+                src = "wikipedia"
+                title = f"Encyclopedia Entry {i}"
+            else:
+                dom = "university-press.edu"
+                src = "web"
+                title = f"Research Monograph {i}"
+            rows.append(
+                (i, title, f"https://{dom}/p/{i}", dom, float(doc.authority), src, f"{title}. {doc.text}")
+            )
+        emb_mm.flush()
+        del emb_mm
+        with conn:
+            conn.executemany(
+                "INSERT INTO docs (doc_id, title, url, domain, authority, source, text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?);",
+                rows,
+            )
+        apply_authority_tiers(conn)
+    finally:
+        conn.close()
+
+    manifest = build_sqlite_index(corpus_dir, index_filename="index.mrd2")
+    assert manifest["num_docs"] == 120
+
+    # Delete raw embeddings after index build to prove runtime startup does not touch them
+    emb_path.unlink()
+
+    def stub_embed(query: str) -> np.ndarray:
+        if "indie" in query.lower():
+            return ds.documents[indie_pos].embedding
+        return ds.queries[0].embedding
+
+    eng = MeridianSearchEngine.from_corpus_dir(corpus_dir)
+    eng._custom_embedder = stub_embed
+    eng._reranker = RustEpistemicReranker(
+        relevance_scorer=lambda pairs: np.full(len(pairs), 5.0, dtype=np.float32),
+        primary_detector=lambda texts: np.full(len(texts), 3.0, dtype=np.float32),
+        robust_detector=lambda texts: np.full(len(texts), 2.0, dtype=np.float32),
+    )
+    eng._warmup_state = "ready"
+    try:
+        res = eng.search("find honest indie research", top_k=5, indie_only=True)
+        assert res["total_docs"] == 120
+        assert res["results"]
+        first = res["results"][0]
+        assert first["is_indie"] is True
+        assert first["title"].startswith("Backyard Notebook Study")
+
+        assert eng.add_bookmark(first["normalized_domain"]) == [first["normalized_domain"]]
+        boosted = eng.search("find honest indie research", top_k=5, indie_only=False)
+        assert boosted["results"][0]["normalized_domain"] == first["normalized_domain"]
+        assert boosted["results"][0]["is_bookmarked"] is True
     finally:
         eng.close()

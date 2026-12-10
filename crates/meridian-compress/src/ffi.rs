@@ -87,7 +87,10 @@ pub unsafe extern "C" fn meridian_index_build(
         }
         match MeridianIndex::build(&docs, dim, None) {
             Ok(idx) => Box::into_raw(Box::new(MeridianIndexHandle { inner: idx })),
-            Err(_) => std::ptr::null_mut(),
+            Err(err) => {
+                eprintln!("meridian-compress error: {err}");
+                std::ptr::null_mut()
+            }
         }
     }));
     res.unwrap_or(std::ptr::null_mut())
@@ -140,7 +143,10 @@ pub unsafe extern "C" fn meridian_index_deserialize(
         let blob = std::slice::from_raw_parts(blob_ptr, blob_len);
         match MeridianIndex::deserialize(blob) {
             Ok(idx) => Box::into_raw(Box::new(MeridianIndexHandle { inner: idx })),
-            Err(_) => std::ptr::null_mut(),
+            Err(err) => {
+                eprintln!("meridian-compress error: {err}");
+                std::ptr::null_mut()
+            }
         }
     }));
     res.unwrap_or(std::ptr::null_mut())

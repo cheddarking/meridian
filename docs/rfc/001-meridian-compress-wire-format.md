@@ -1,20 +1,23 @@
 # RFC-001: `meridian-compress` `MRD1` Wire Format & C-ABI Contract
 
-- **Status:** Frozen for Phase B (`crates/meridian-compress`)
+- **Status:** Frozen for Phase B (`crates/meridian-compress`); `MRD1` v2 amendment active for `> 65,535` distinct domains
 - **Reference Prototype:** `oracle1/candidate.py`
 - **Oracle Gates:** Stage-0 `Oracle #1` (`< 100 B/page`, `Recall@20 > 0.90`, `SlopRej > 0.95`, `IndieDisc > 0.50`)
 
-## 1. Binary Container Layout (`MRD1` v1)
+## 1. Binary Container Layout (`MRD1` v1 & v2)
 
 All multi-byte integers and IEEE-754 floats are **little-endian**. `dim` must be divisible by `8`.
 No trailing bytes may remain after `mdl_u8`.
 
+- **`version == 1`** is emitted automatically whenever `num_domains <= 65,535` (`u16 num_domains`, `u16[n] domain_ids`, `43 B` header + params).
+- **`version == 2`** is emitted automatically whenever `num_domains > 65,535` (`u32 num_domains`, `u32[n] domain_ids`, `45 B` header + params).
+
 | Offset / Size | Field | Encoding | Notes |
 | :--- | :--- | :--- | :--- |
 | `0..4` (`4 B`) | `magic` | `b"MRD1"` | File magic |
-| `4..5` (`1 B`) | `version` | `u8` (`1`) | Format version |
-| `5..39` (`34 B`) | Core Header | `n (u32), dim (u32), rot_seed (u32), num_cells (u16), num_domains (u16), n_probe (u16), k_hashes (u32), dom_len (u32), path_len (u32), common_cnt (u32)` | `39 B` total with magic+version |
-| `39..43` (`4 B`) | Extra Params | `max_per_domain_final (u8), max_per_domain_track_b (u8), track_b_slots (u8), top_rare_per_doc (u8)` | Default `(14, 2, 12, 10)` |
+| `4..5` (`1 B`) | `version` | `u8` (`1` or `2`) | Format version |
+| `34 B` (v1) / `36 B` (v2) | Core Header | `n (u32), dim (u32), rot_seed (u32), num_cells (u16), num_domains (u16 in v1; u32 in v2), n_probe (u16), k_hashes (u32), dom_len (u32), path_len (u32), common_cnt (u32)` | `43 B` (v1) or `45 B` (v2) total with magic + version + extra params |
+| `4 B` | Extra Params | `max_per_domain_final (u8), max_per_domain_track_b (u8), track_b_slots (u8), top_rare_per_doc (u8)` | Default `(14, 2, 12, 10)` |
 | `num_cells * 4 B` | `c_scales` | `f32[num_cells]` | Centroid dequantization scales |
 | `num_cells * dim B` | `c_i8` | `i8[num_cells, dim]` | Row-major quantized cell centroids (`c_i8 * c_scales`) |
 | `dom_len B` | `domain_blob` | zlib level-9 UTF-8 | `"\n"`-joined unique domain table |
@@ -27,7 +30,7 @@ No trailing bytes may remain after `mdl_u8`.
 | `n B` | `norm_u8` | `u8[n]` | Quantized residual L2 norm (`(byte / 255.0) * 2.0`) |
 | `n * 8 B` | `rare_lo` | `u64[n]` | Lower 64 bits of 128-bit rare-token Bloom filter |
 | `n * 8 B` | `rare_hi` | `u64[n]` | Upper 64 bits of 128-bit rare-token Bloom filter |
-| `n * 2 B` | `domain_ids` | `u16[n]` | Index into `domains` table |
+| `n * 2 B` (v1) / `n * 4 B` (v2) | `domain_ids` | `u16[n]` (v1) / `u32[n]` (v2) | Index into `domains` table |
 | `n B` | `auth_u8` | `u8[n]` | Quantized origin authority (`byte / 255.0`) |
 | `n B` | `mdl_u8` | `u8[n]` | Quantized corpus/domain MDL surprisal (`byte / 255.0`) |
 

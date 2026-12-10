@@ -69,15 +69,21 @@ uv run python -m oracle3.rust_bridge --json
 uv run python scripts/search_demo.py "how does photosynthesis work" --corpus data/real_50k --rerank
 ```
 
-## Quickstart: Local Browser Search Web App & Stdio MCP Server
+## Quickstart: 1,000,000-Page Clean Epoch-0 Seed Index & Browser App
 
 ```bash
-# Launch the private local browser search UI (warms AI models cleanly in memory)
-uv run python -m meridian_app.server --corpus data/real_50k --port 8787
+# Build 1,000,000 clean Wikipedia + FineWeb-Edu pages into SQLite + 80.5 MB MRD1 v2 index (resumable GPU build)
+uv run python scripts/build_seed_corpus.py --output data/seed_1m --docs 1000000 --wiki-ratio 0.5 --chunk-size 20000 --batch-size 384
+
+# Search 1,000,000 pages from the CLI (fast unshielded Rust search ~15ms, or add --rerank for Engine 3 AI Spam Shield)
+uv run python scripts/search_demo.py "how do black holes form" --corpus data/seed_1m --top-k 5
+
+# Launch the private local browser search UI (auto-prefers data/seed_1m when built)
+uv run python -m meridian_app.server --port 8787
 # Open http://127.0.0.1:8787 in your browser
 
 # Or attach Meridian to any MCP-compatible local coding/research assistant over stdio
-uv run python -m meridian_app.mcp_server --corpus data/real_50k
+uv run python -m meridian_app.mcp_server
 ```
 
 ## Repository Structure
@@ -91,7 +97,7 @@ meridian/
 ├── README.md
 ├── pyproject.toml
 ├── crates/
-│   ├── meridian-compress/                    # Zero-dep Rust MRD1 encoder, L1-LUT RaBitQ search & C-ABI
+│   ├── meridian-compress/                    # Zero-dep Rust MRD1 v1/v2 encoder, L1-LUT RaBitQ search & C-ABI
 │   ├── meridian-net/                         # Zero-dep Rust HRW DHT, Hot-Delta MND1, 2-hop MNET onion, PPR & reciprocity
 │   ├── meridian-crawl/                       # Zero-dep Rust MWI1 capsules, robots.txt, leases, zkTLS, LSM WAL & Vec2Vec
 │   ├── meridian-rank/                        # Zero-dep Rust Composable Trust Lenses, Track A/B, guardrails & Engine 3 fusion
@@ -138,7 +144,8 @@ meridian/
 │       ├── test_redteam.py                   # Frozen Red-Team regression tests (RT-001..004)
 │       ├── test_reranker.py                  # Offline tests for Engine 3 isolation & injection defense
 │       ├── test_rust_bridge.py               # MRD1 FFI round-trip, determinism & gate tests
-│       └── test_rust_rank.py                 # Rust meridian-rank guardrail, lens & flywheel parity tests
+│       ├── test_rust_rank.py                 # Rust meridian-rank guardrail, lens & flywheel parity tests
+│       └── test_seed_builder.py              # Clean 1M seed title extraction, tiering & SQLite/MRD2 tests
 ├── oracle2/
 │   ├── __init__.py
 │   ├── network.py                            # Deterministic 10k+1k P2P world & strictly isolated observables
@@ -165,6 +172,7 @@ meridian/
 │       └── test_rust_bridge3.py              # Rust meridian-crawl BFS parity, Procrustes & gate tests
 └── scripts/
     ├── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
+    ├── build_seed_corpus.py                  # Resumable 1M clean Wikipedia + FineWeb-Edu SQLite + MRD2 builder
     └── search_demo.py                        # Local CLI search powered by Rust meridian-compress (+ --rerank)
 ```
 
