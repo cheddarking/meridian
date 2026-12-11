@@ -153,6 +153,7 @@ def create_server(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Start the local Meridian web search server.")
     parser.add_argument("--corpus", type=Path, default=None)
+    parser.add_argument("--swarm", type=Path, default=None, help="Optional swarm_peers.json for P2P routing.")
     parser.add_argument("--host", type=str, default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument(
@@ -163,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     corpus_dir = args.corpus if args.corpus is not None else default_corpus_dir()
-    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir)
+    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir, swarm_config=args.swarm)
     server = create_server(engine, host=args.host, port=args.port)
     bound_host, bound_port = server.server_address
     print(

@@ -547,7 +547,19 @@
           statusDot.classList.add("error");
           stateMsg = "AI warmup issue";
         }
-        const sliceMsg = st.sharded ? " · " + st.num_shards + " slices" : "";
+        let sliceMsg = st.sharded ? " · " + st.num_shards + " slices" : "";
+        if (st.swarm_mode) {
+          sliceMsg +=
+            " · P2P Swarm (" +
+            Number(st.swarm_peers_online || 0) +
+            "/" +
+            Number(st.swarm_peers_total || 0) +
+            " peers · " +
+            Number(st.onion_hops || 2) +
+            "-hop onion · " +
+            Number(st.swarm_replicas || 1) +
+            "x replicas)";
+        }
         statusText.textContent =
           countStr + " pages" + sliceMsg + " · " + sizeStr + " index · " + stateMsg;
         renderBookmarks(st.bookmarks || []);
@@ -673,6 +685,20 @@
         }
       } else {
         timingMsg += " · Live link check off";
+      }
+      if (data.swarm && data.swarm.enabled) {
+        timingMsg +=
+          " · " +
+          Number(data.swarm.onion_hops || 0) +
+          "-hop encrypted P2P (" +
+          Number(data.swarm.real_shards || 0) +
+          " slices + " +
+          Number(data.swarm.decoy_circuits || 0) +
+          " decoy)";
+        if (Number(data.swarm.failovers || 0) > 0) {
+          const fCnt = Number(data.swarm.failovers || 0);
+          timingMsg += " · recovered " + fCnt + " failover" + (fCnt === 1 ? "" : "s");
+        }
       }
       metaBar.textContent = timingMsg;
 

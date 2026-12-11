@@ -17,6 +17,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Search a local Meridian corpus in plain English.")
     parser.add_argument("query", type=str, help="Search query text.")
     parser.add_argument("--corpus", type=Path, default=None)
+    parser.add_argument("--swarm", type=Path, default=None, help="Optional swarm_peers.json for P2P routing.")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--page", type=int, default=1, help="1-based results page number.")
     parser.add_argument(
@@ -33,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
 
     corpus_dir = args.corpus if args.corpus is not None else default_corpus_dir()
     t0 = time.perf_counter()
-    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir)
+    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir, swarm_config=args.swarm)
     load_ms = (time.perf_counter() - t0) * 1000.0
     try:
         st = engine.status()
@@ -60,6 +61,11 @@ def main(argv: list[str] | None = None) -> int:
             f"(hid {res.get('dead_links_hidden', 0)} dead)"
         )
     slice_info = f", {st['num_shards']} slices" if st.get("sharded") else ""
+    if st.get("swarm_mode"):
+        slice_info += (
+            f", P2P swarm {st.get('swarm_peers_online', 0)}/{st.get('swarm_peers_total', 0)} peers "
+            f"({st.get('onion_hops', 2)}-hop onion)"
+        )
     page_num = int(res.get("page", 1))
     total_res = int(res.get("total_results", len(res["results"])))
     total_pages = int(res.get("total_pages", 1))

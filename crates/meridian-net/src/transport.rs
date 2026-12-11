@@ -99,7 +99,7 @@ pub fn decode_search_reply(bytes: &[u8]) -> Result<Vec<u32>, String> {
     Ok(ids)
 }
 
-fn read_fixed_frame(stream: &mut TcpStream) -> Result<OnionFrame, String> {
+pub(crate) fn read_fixed_frame(stream: &mut TcpStream) -> Result<OnionFrame, String> {
     let mut buf = [0u8; ONION_FRAME_LEN];
     stream
         .read_exact(&mut buf)
@@ -107,7 +107,7 @@ fn read_fixed_frame(stream: &mut TcpStream) -> Result<OnionFrame, String> {
     OnionFrame::from_bytes(&buf)
 }
 
-fn write_fixed_frame(stream: &mut TcpStream, frame: &OnionFrame) -> Result<(), String> {
+pub(crate) fn write_fixed_frame(stream: &mut TcpStream, frame: &OnionFrame) -> Result<(), String> {
     stream
         .write_all(frame.as_bytes())
         .map_err(|e| format!("TCP write frame failed: {e}"))

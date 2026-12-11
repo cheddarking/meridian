@@ -4,6 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::gossip_delta::{admit_delta_capsules, required_publish_pow_seconds, CapsuleSubmission};
 use crate::hrw::{admit_crawl_update, hrw_select_k, CrawlProposal};
+use crate::node::{execute_onion_ping, execute_onion_shard_search, ShardSearchError};
 use crate::onion::plan_oblivious_routes_batch;
 use crate::reciprocity::{allocate_bandwidth, BandwidthRequest};
 use crate::trust::compute_trust_lens;
@@ -353,6 +354,224 @@ pub unsafe extern "C" fn meridian_net_allocate_bandwidth(
         let out_slice = std::slice::from_raw_parts_mut(out_alloc_ptr, num_reqs);
         out_slice.copy_from_slice(&res);
         0
+    }))
+    .unwrap_or(-1)
+}
+
+unsafe fn unpack_packed_strings<'a>(
+    data_ptr: *const u8,
+    offsets_ptr: *const u64,
+    count: usize,
+) -> Result<Vec<&'a str>, i32> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if offsets_ptr.is_null() {
+        return Err(-1);
+    }
+    let offsets = std::slice::from_raw_parts(offsets_ptr, count + 1);
+    let total = offsets[count] as usize;
+    let data = if total == 0 {
+        &[]
+    } else {
+        if data_ptr.is_null() {
+            return Err(-1);
+        }
+        std::slice::from_raw_parts(data_ptr, total)
+    };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let s = offsets[i] as usize;
+        let e = offsets[i + 1] as usize;
+        if s > e || e > total {
+            return Err(-1);
+        }
+        let text = std::str::from_utf8(&data[s..e]).map_err(|_| -1)?;
+        out.push(text);
+    }
+    Ok(out)
+}
+
+unsafe fn unpack_hops(
+    num_hops: usize,
+    hop_addrs_data_ptr: *const u8,
+    hop_addr_offsets_ptr: *const u64,
+    hop_keys_ptr: *const u8,
+) -> Result<Vec<(String, [u8; 32])>, i32> {
+    if num_hops == 0 {
+        return Ok(Vec::new());
+    }
+    if hop_keys_ptr.is_null() {
+        return Err(-1);
+    }
+    let addrs = unpack_packed_strings(hop_addrs_data_ptr, hop_addr_offsets_ptr, num_hops)?;
+    let keys_raw = std::slice::from_raw_parts(hop_keys_ptr, num_hops * 32);
+    let mut hops = Vec::with_capacity(num_hops);
+    for i in 0..num_hops {
+        let mut k = [0u8; 32];
+        k.copy_from_slice(&keys_raw[i * 32..(i + 1) * 32]);
+        hops.push((addrs[i].to_string(), k));
+    }
+    Ok(hops)
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn meridian_net_onion_shard_search(
+    entry_addr_ptr: *const u8,
+    entry_addr_len: usize,
+    circuit_id: u64,
+    num_hops: usize,
+    hop_addrs_data_ptr: *const u8,
+    hop_addr_offsets_ptr: *const u64,
+    hop_keys_ptr: *const u8,
+    host_key_ptr: *const u8,
+    shard_id: u16,
+    query_vec_ptr: *const f32,
+    dim: usize,
+    tokens_data_ptr: *const u8,
+    tokens_offsets_ptr: *const u64,
+    num_tokens: usize,
+    top_k: u16,
+    seed: u64,
+    timeout_ms: u64,
+    out_doc_ids_ptr: *mut u32,
+    out_cap: usize,
+    out_count: *mut usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out_count.is_null() {
+            return -1;
+        }
+        *out_count = 0;
+        if entry_addr_ptr.is_null()
+            || entry_addr_len == 0
+            || host_key_ptr.is_null()
+            || query_vec_ptr.is_null()
+            || dim == 0
+        {
+            return -1;
+        }
+        let entry_slice = std::slice::from_raw_parts(entry_addr_ptr, entry_addr_len);
+        let Ok(entry_addr) = std::str::from_utf8(entry_slice) else {
+            return -1;
+        };
+        let Ok(hops_owned) = unpack_hops(
+            num_hops,
+            hop_addrs_data_ptr,
+            hop_addr_offsets_ptr,
+            hop_keys_ptr,
+        ) else {
+            return -1;
+        };
+        let hop_refs: Vec<(&str, [u8; 32])> = hops_owned
+            .iter()
+            .map(|(addr, k)| (addr.as_str(), *k))
+            .collect();
+
+        let host_slice = std::slice::from_raw_parts(host_key_ptr, 32);
+        let mut host_key = [0u8; 32];
+        host_key.copy_from_slice(host_slice);
+
+        let q_vec = std::slice::from_raw_parts(query_vec_ptr, dim);
+        let Ok(tokens) = unpack_packed_strings(tokens_data_ptr, tokens_offsets_ptr, num_tokens)
+        else {
+            return -1;
+        };
+
+        match execute_onion_shard_search(
+            entry_addr,
+            circuit_id,
+            &hop_refs,
+            &host_key,
+            shard_id,
+            q_vec,
+            &tokens,
+            top_k,
+            seed,
+            timeout_ms,
+        ) {
+            Ok(doc_ids) => {
+                let write_n = doc_ids.len().min(out_cap);
+                if write_n > 0 {
+                    if out_doc_ids_ptr.is_null() {
+                        return -1;
+                    }
+                    let out_slice = std::slice::from_raw_parts_mut(out_doc_ids_ptr, write_n);
+                    out_slice.copy_from_slice(&doc_ids[..write_n]);
+                }
+                *out_count = write_n;
+                0
+            }
+            Err(ShardSearchError::NotHosted(_)) => -2,
+            Err(ShardSearchError::Network(_)) => -3,
+            Err(ShardSearchError::Protocol(_)) => -1,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn meridian_net_onion_ping(
+    entry_addr_ptr: *const u8,
+    entry_addr_len: usize,
+    circuit_id: u64,
+    num_hops: usize,
+    hop_addrs_data_ptr: *const u8,
+    hop_addr_offsets_ptr: *const u64,
+    hop_keys_ptr: *const u8,
+    host_key_ptr: *const u8,
+    seed: u64,
+    timeout_ms: u64,
+    out_peer_id: *mut u64,
+    out_shards_loaded: *mut u16,
+    out_queries_served: *mut u64,
+    out_frames_relayed: *mut u64,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if entry_addr_ptr.is_null()
+            || entry_addr_len == 0
+            || host_key_ptr.is_null()
+            || out_peer_id.is_null()
+            || out_shards_loaded.is_null()
+            || out_queries_served.is_null()
+            || out_frames_relayed.is_null()
+        {
+            return -1;
+        }
+        let entry_slice = std::slice::from_raw_parts(entry_addr_ptr, entry_addr_len);
+        let Ok(entry_addr) = std::str::from_utf8(entry_slice) else {
+            return -1;
+        };
+        let Ok(hops_owned) = unpack_hops(
+            num_hops,
+            hop_addrs_data_ptr,
+            hop_addr_offsets_ptr,
+            hop_keys_ptr,
+        ) else {
+            return -1;
+        };
+        let hop_refs: Vec<(&str, [u8; 32])> = hops_owned
+            .iter()
+            .map(|(addr, k)| (addr.as_str(), *k))
+            .collect();
+
+        let host_slice = std::slice::from_raw_parts(host_key_ptr, 32);
+        let mut host_key = [0u8; 32];
+        host_key.copy_from_slice(host_slice);
+
+        match execute_onion_ping(entry_addr, circuit_id, &hop_refs, &host_key, seed, timeout_ms) {
+            Ok(st) => {
+                *out_peer_id = st.peer_id;
+                *out_shards_loaded = st.shards_loaded;
+                *out_queries_served = st.queries_served;
+                *out_frames_relayed = st.frames_relayed;
+                0
+            }
+            Err(msg) if msg.starts_with("Network error:") => -3,
+            Err(_) => -1,
+        }
     }))
     .unwrap_or(-1)
 }

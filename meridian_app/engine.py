@@ -19,6 +19,7 @@ import numpy as np
 
 from meridian_app.link_health import LinkHealthCache
 from meridian_app.sharded_index import ShardedMeridianIndex
+from meridian_app.swarm_index import SwarmMeridianIndex
 from oracle1.corpus import BenchmarkDataset, CrawlDocument, load_external_benchmark
 from oracle1.reranker import RerankCandidate, RerankerConfig
 from oracle1.rust_bridge import MeridianIndex
@@ -262,6 +263,7 @@ class _QuerySession:
     inj_map: dict[int, bool] = field(default_factory=dict)
     dead_links_hidden: int = 0
     exhausted: bool = False
+    swarm_info: dict[str, Any] | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -291,7 +293,7 @@ class MeridianSearchEngine:
     def __init__(
         self,
         *,
-        index: MeridianIndex | ShardedMeridianIndex,
+        index: MeridianIndex | ShardedMeridianIndex | SwarmMeridianIndex,
         doc_store: _MemoryDocStore | _SqliteDocStore,
         total_index_bytes: int,
         embed_model: str = _DEFAULT_EMBED_MODEL,
@@ -306,9 +308,9 @@ class MeridianSearchEngine:
         self.dim = int(index.dim)
         self._doc_store = doc_store
         self._is_sqlite_corpus = isinstance(doc_store, _SqliteDocStore)
-        self._is_sharded = isinstance(index, ShardedMeridianIndex)
+        self._is_sharded = isinstance(index, (ShardedMeridianIndex, SwarmMeridianIndex))
 
-        if isinstance(index, ShardedMeridianIndex):
+        if isinstance(index, (ShardedMeridianIndex, SwarmMeridianIndex)):
             self._mdl_fast = None
             self._mdl_dict = {}
         else:
@@ -357,7 +359,7 @@ class MeridianSearchEngine:
         self._warmup_error: str | None = None
 
     def _get_mdl(self, doc_id: int) -> float:
-        if isinstance(self.index, ShardedMeridianIndex):
+        if isinstance(self.index, (ShardedMeridianIndex, SwarmMeridianIndex)):
             return self.index.get_mdl(doc_id)
         if self._mdl_fast is not None:
             if 0 <= doc_id < len(self._mdl_fast):
@@ -372,6 +374,7 @@ class MeridianSearchEngine:
         *,
         bookmarks_path: Path | None = None,
         link_cache_path: Path | None = None,
+        swarm_config: Path | str | None = None,
     ) -> MeridianSearchEngine:
         cdir = Path(corpus_dir) if corpus_dir is not None else default_corpus_dir()
         embed_model = _DEFAULT_EMBED_MODEL
@@ -391,11 +394,15 @@ class MeridianSearchEngine:
             )
             doc_store = _SqliteDocStore(db_path)
             if (cdir / "atlas.json").is_file() and (cdir / "atlas_centroids.f32.npy").is_file():
-                sharded_idx = ShardedMeridianIndex(cdir)
+                idx: ShardedMeridianIndex | SwarmMeridianIndex
+                if swarm_config is not None:
+                    idx = SwarmMeridianIndex(cdir, swarm_config)
+                else:
+                    idx = ShardedMeridianIndex(cdir)
                 return cls(
-                    index=sharded_idx,
+                    index=idx,
                     doc_store=doc_store,
-                    total_index_bytes=sharded_idx.total_index_bytes,
+                    total_index_bytes=idx.total_index_bytes,
                     embed_model=embed_model,
                     corpus_label=str(cdir),
                     bookmarks_path=bm_path,
@@ -567,6 +574,8 @@ class MeridianSearchEngine:
                         rr._load_classifier(rr.config.robust_detector_model)
                 if isinstance(self.index, ShardedMeridianIndex):
                     self.index.warmup_shards()
+                elif isinstance(self.index, SwarmMeridianIndex):
+                    self.index.probe_peers()
                 self._warmup_state = "ready"
             except Exception as exc:  # pragma: no cover - surfaced in /api/status
                 self._warmup_state = "error"
@@ -863,8 +872,11 @@ class MeridianSearchEngine:
             else []
         )
         rust_search_ms = (time.perf_counter() - t_rust0) * 1000.0
+        swarm_snapshot: dict[str, Any] | None = None
+        if isinstance(self.index, SwarmMeridianIndex):
+            swarm_snapshot = dict(self.index.last_query_telemetry)
 
-        new_session = _QuerySession(raw_candidate_ids=candidate_ids)
+        new_session = _QuerySession(raw_candidate_ids=candidate_ids, swarm_info=swarm_snapshot)
         with self._qcache_lock:
             existing = self._query_cache.get(cache_key)
             if existing is not None:
@@ -1022,7 +1034,7 @@ class MeridianSearchEngine:
             total_pages = max(total_pages, eff_page + 1)
 
         total_ms = (time.perf_counter() - t_total0) * 1000.0
-        return {
+        payload: dict[str, Any] = {
             "query": clean_q,
             "total_docs": self.num_docs,
             "page": eff_page,
@@ -1046,6 +1058,9 @@ class MeridianSearchEngine:
             },
             "results": results,
         }
+        if session.swarm_info is not None:
+            payload["swarm"] = dict(session.swarm_info)
+        return payload
 
     def status(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -1065,7 +1080,7 @@ class MeridianSearchEngine:
                 "meridian-rank",
             ],
         }
-        if isinstance(self.index, ShardedMeridianIndex):
+        if isinstance(self.index, (ShardedMeridianIndex, SwarmMeridianIndex)):
             payload.update(self.index.status_metadata())
         else:
             payload["sharded"] = False
@@ -1073,7 +1088,7 @@ class MeridianSearchEngine:
 
     def close(self) -> None:
         self._clear_query_cache()
-        if isinstance(self.index, ShardedMeridianIndex):
+        if isinstance(self.index, (ShardedMeridianIndex, SwarmMeridianIndex)):
             self.index.close()
         self._doc_store.close()
         with self._model_lock:

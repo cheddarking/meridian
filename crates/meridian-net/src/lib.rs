@@ -4,6 +4,7 @@
 pub mod ffi;
 pub mod gossip_delta;
 pub mod hrw;
+pub mod node;
 pub mod onion;
 pub mod reciprocity;
 pub mod transport;

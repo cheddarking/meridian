@@ -173,10 +173,11 @@ class McpProtocolHandler:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run Meridian local stdio MCP server.")
     parser.add_argument("--corpus", type=Path, default=None)
+    parser.add_argument("--swarm", type=Path, default=None, help="Optional swarm_peers.json for P2P routing.")
     args = parser.parse_args(argv)
 
     corpus_dir = args.corpus if args.corpus is not None else default_corpus_dir()
-    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir)
+    engine = MeridianSearchEngine.from_corpus_dir(corpus_dir, swarm_config=args.swarm)
     handler = McpProtocolHandler(engine)
     try:
         for raw_line in sys.stdin:

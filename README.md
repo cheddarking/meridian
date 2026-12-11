@@ -93,6 +93,9 @@ uv run python -m meridian_app.server --port 8787
 
 # Or attach Meridian to any MCP-compatible local coding/research assistant over stdio
 uv run python -m meridian_app.mcp_server
+
+# Or run a 6-node peer-to-peer swarm across data/seed_10m (3x slice replication + 2-hop encrypted routing)
+uv run python scripts/run_local_swarm.py --corpus data/seed_10m --nodes 6 --replicas 3 --web-port 8787
 ```
 
 ## Repository Structure
