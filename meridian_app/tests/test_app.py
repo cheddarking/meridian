@@ -399,3 +399,157 @@ def test_live_link_health_ssrf_and_wikipedia_protection(tmp_path: Path) -> None:
         assert res["dead_links_hidden"] >= 1
     finally:
         eng.close()
+
+
+def test_deep_pagination_session_cache_and_http_api(tmp_path: Path) -> None:
+    eng = _build_offline_engine(tmp_path)
+    try:
+        p1 = eng.search("deep search query", per_page=5, page=1, use_ai_shield=False)
+        p2 = eng.search("deep search query", per_page=5, page=2, use_ai_shield=False)
+        p3 = eng.search("deep search query", per_page=5, page=3, use_ai_shield=False)
+
+        assert p1["cached_query"] is False
+        assert p2["cached_query"] is True
+        assert p3["cached_query"] is True
+        assert [r["rank"] for r in p1["results"]] == [1, 2, 3, 4, 5]
+        assert [r["rank"] for r in p2["results"]] == [6, 7, 8, 9, 10]
+        assert [r["rank"] for r in p3["results"]] == [11, 12, 13, 14, 15]
+
+        ids_1_3 = [r["doc_id"] for r in (p1["results"] + p2["results"] + p3["results"])]
+        assert len(ids_1_3) == len(set(ids_1_3)) == 15
+        assert p1["has_prev"] is False
+        assert p1["has_more"] is True
+        assert p2["has_prev"] is True
+
+        # Revisiting Page 1 hits cache cleanly without changing ranking
+        p1_again = eng.search("deep search query", per_page=5, page=1, use_ai_shield=False)
+        assert p1_again["cached_query"] is True
+        assert [r["doc_id"] for r in p1_again["results"]] == [r["doc_id"] for r in p1["results"]]
+
+        # Bookmark mutation invalidates cached query sessions
+        target_dom = p2["results"][0]["normalized_domain"]
+        eng.add_bookmark(target_dom)
+        p1_after_bm = eng.search("deep search query", per_page=5, page=1, use_ai_shield=False)
+        assert p1_after_bm["cached_query"] is False
+        eng.remove_bookmark(target_dom)
+
+        # HTTP API & UI HTML pagination wiring
+        server = create_server(eng, host="127.0.0.1", port=0)
+        _, port = server.server_address
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            with urllib.request.urlopen(f"{base}/") as resp:
+                html = resp.read().decode("utf-8")
+                assert "paginationNav" in html
+                assert "Previous" in html and "Next" in html
+                assert "innerHTML" not in html
+
+            page2_req = urllib.request.Request(
+                f"{base}/api/search",
+                data=json.dumps(
+                    {
+                        "query": "deep search query",
+                        "page": 2,
+                        "per_page": 5,
+                        "use_ai_shield": False,
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(page2_req) as resp:
+                assert resp.status == 200
+                http_p2 = json.loads(resp.read().decode("utf-8"))
+                assert http_p2["page"] == 2
+                assert http_p2["has_prev"] is True
+                assert [r["rank"] for r in http_p2["results"]] == [6, 7, 8, 9, 10]
+
+            bad_page_req = urllib.request.Request(
+                f"{base}/api/search",
+                data=json.dumps({"query": "deep search query", "page": 0}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                urllib.request.urlopen(bad_page_req)
+                raise AssertionError("Expected HTTP 400 for page=0")
+            except urllib.error.HTTPError as err:
+                assert err.code == 400
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+        # MCP meridian_search page=2 forwarding
+        handler = McpProtocolHandler(eng)
+        mcp_p2 = handler.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "meridian_search",
+                    "arguments": {
+                        "query": "deep search query",
+                        "top_k": 5,
+                        "page": 2,
+                        "use_ai_shield": False,
+                    },
+                },
+            }
+        )
+        assert mcp_p2 is not None
+        mcp_payload = json.loads(mcp_p2["result"]["content"][0]["text"])
+        assert mcp_payload["page"] == 2
+        assert [r["rank"] for r in mcp_payload["results"]] == [6, 7, 8, 9, 10]
+    finally:
+        eng.close()
+
+    # SQLite indie_only pagination via filter_indie_ids
+    ds = generate_benchmark(num_docs=140, num_queries=10, dim=64, seed=41)
+    s_dir = tmp_path / "sqlite_indie_pages"
+    s_dir.mkdir(parents=True, exist_ok=True)
+    emb_mm = np.lib.format.open_memmap(
+        s_dir / "embeddings.fp16.npy", mode="w+", dtype=np.float16, shape=(140, 64)
+    )
+    conn = init_sqlite_db(s_dir / "docs.sqlite", wal_mode=True)
+    try:
+        rows = []
+        for i, doc in enumerate(ds.documents):
+            emb_mm[i] = np.asarray(ds.queries[0].embedding, dtype=np.float16)
+            is_indie = (i % 3) == 0
+            dom = f"sqlite-indie-{i}.net" if is_indie else f"big-site-{i}.com"
+            rows.append(
+                (i, f"Entry {i}", f"https://{dom}/p/{i}", dom, 0.0 if is_indie else 0.7, "indie" if is_indie else "web", doc.text)
+            )
+        emb_mm.flush()
+        del emb_mm
+        with conn:
+            conn.executemany(
+                "INSERT INTO docs (doc_id, title, url, domain, authority, source, text) VALUES (?, ?, ?, ?, ?, ?, ?);",
+                rows,
+            )
+    finally:
+        conn.close()
+
+    build_sqlite_index(s_dir, index_filename="index.mrd2")
+    s_eng = MeridianSearchEngine.from_corpus_dir(s_dir)
+    s_eng._custom_embedder = lambda _q: ds.queries[0].embedding
+    s_eng._custom_link_checker = lambda urls: {u: True for u in urls}
+    s_eng._reranker = RustEpistemicReranker(
+        relevance_scorer=lambda pairs: np.full(len(pairs), 5.0, dtype=np.float32),
+        primary_detector=lambda texts: np.full(len(texts), 3.0, dtype=np.float32),
+        robust_detector=lambda texts: np.full(len(texts), 2.0, dtype=np.float32),
+    )
+    s_eng._warmup_state = "ready"
+    try:
+        ip1 = s_eng.search("entry", per_page=6, page=1, indie_only=True, verify_links=True)
+        ip2 = s_eng.search("entry", per_page=6, page=2, indie_only=True, verify_links=True)
+        assert [r["rank"] for r in ip1["results"]] == [1, 2, 3, 4, 5, 6]
+        assert [r["rank"] for r in ip2["results"]] == [7, 8, 9, 10, 11, 12]
+        assert all(r["is_indie"] for r in ip1["results"] + ip2["results"])
+        assert len({r["doc_id"] for r in ip1["results"] + ip2["results"]}) == 12
+    finally:
+        s_eng.close()

@@ -359,6 +359,61 @@
       text-align: center;
       color: var(--muted);
     }
+
+    .pagination {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      margin-top: 26px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+
+    .pagination:empty {
+      display: none;
+    }
+
+    .page-btn {
+      min-width: 38px;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.92rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .page-btn:hover:not(:disabled):not(.active) {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .page-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 700;
+      cursor: default;
+    }
+
+    .page-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .page-ellipsis {
+      padding: 0 6px;
+      color: var(--muted);
+      font-weight: 600;
+      user-select: none;
+    }
   </style>
 </head>
 <body>
@@ -419,6 +474,7 @@
         Type any question above and press <strong>Search</strong>. Your personal trusted sites stay private on your hard drive.
       </div>
     </main>
+    <nav class="pagination" id="paginationNav" aria-label="Search results pages"></nav>
   </div>
 
   <script>
@@ -433,8 +489,11 @@
     const trustedBar = document.getElementById("trustedBar");
     const metaBar = document.getElementById("metaBar");
     const resultsList = document.getElementById("resultsList");
+    const paginationNav = document.getElementById("paginationNav");
 
     let lastSearchData = null;
+    let currentPage = 1;
+    let isSearching = false;
 
     function formatBytesMb(bytes) {
       return (bytes / (1024 * 1024)).toFixed(1) + " MB";
@@ -509,19 +568,99 @@
       const data = await resp.json();
       renderBookmarks(data.bookmarks || []);
       if (queryInput.value.trim() && lastSearchData) {
-        runSearch(queryInput.value.trim());
+        runSearch(queryInput.value.trim(), currentPage);
       }
+    }
+
+    function makePageBtn(label, targetPage, { active = false, disabled = false } = {}) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = active ? "page-btn active" : "page-btn";
+      btn.textContent = label;
+      btn.disabled = disabled || active;
+      if (active) {
+        btn.setAttribute("aria-current", "page");
+      } else if (!disabled) {
+        btn.addEventListener("click", () => runSearch(lastSearchData.query, targetPage, { scrollTop: true }));
+      }
+      return btn;
+    }
+
+    function renderPagination(data) {
+      paginationNav.replaceChildren();
+      if (!data || (!data.has_prev && !data.has_more)) {
+        return;
+      }
+
+      const cur = Number(data.page || 1);
+      const totalPages = Math.max(cur, Number(data.total_pages || cur));
+      let windowStart = Math.max(1, cur - 4);
+      const windowEnd = Math.min(totalPages, windowStart + 9);
+      windowStart = Math.max(1, windowEnd - 9);
+
+      paginationNav.appendChild(makePageBtn("← Previous", cur - 1, { disabled: !data.has_prev }));
+
+      if (windowStart > 1) {
+        paginationNav.appendChild(makePageBtn("1", 1));
+        if (windowStart > 2) {
+          const dots = document.createElement("span");
+          dots.className = "page-ellipsis";
+          dots.textContent = "…";
+          paginationNav.appendChild(dots);
+        }
+      }
+
+      for (let p = windowStart; p <= windowEnd; p += 1) {
+        paginationNav.appendChild(makePageBtn(String(p), p, { active: p === cur }));
+      }
+
+      if (data.has_more && windowEnd < totalPages) {
+        const dots = document.createElement("span");
+        dots.className = "page-ellipsis";
+        dots.textContent = "…";
+        paginationNav.appendChild(dots);
+      }
+
+      paginationNav.appendChild(makePageBtn("Next →", cur + 1, { disabled: !data.has_more }));
     }
 
     function renderResults(data) {
       lastSearchData = data;
+      currentPage = Number(data.page || 1);
       const t = data.timings || {};
       const rustMs = Number(t.rust_search_ms || 0).toFixed(1);
       const aiMs = Number(t.ai_shield_ms || 0).toFixed(0);
       const docsStr = Number(data.total_docs || 0).toLocaleString();
-      let timingMsg = "Searched " + docsStr + " pages in " + rustMs + " ms";
+      const items = data.results || [];
+      const perPage = Number(data.per_page || 10);
+      const totalMatches = Number(data.total_results || items.length);
+      const approx = data.total_results_exact ? "" : "~";
+      const speedLabel = data.cached_query ? "instant cache" : rustMs + " ms";
+
+      let timingMsg = "";
+      if (items.length > 0) {
+        const startRank = Number(items[0].rank || ((currentPage - 1) * perPage + 1));
+        const endRank = Number(items[items.length - 1].rank || (startRank + items.length - 1));
+        timingMsg =
+          "Page " +
+          currentPage +
+          " · Showing " +
+          startRank.toLocaleString() +
+          "–" +
+          endRank.toLocaleString() +
+          " of " +
+          approx +
+          totalMatches.toLocaleString() +
+          " matches (from " +
+          docsStr +
+          " pages, " +
+          speedLabel +
+          ")";
+      } else {
+        timingMsg = "Searched " + docsStr + " pages (" + speedLabel + ")";
+      }
       if (data.use_ai_shield) {
-        timingMsg += " · AI Spam Shield checked in " + aiMs + " ms";
+        timingMsg += Number(t.ai_shield_ms || 0) > 0 ? " · AI Spam Shield checked in " + aiMs + " ms" : " · AI Spam Shield checked";
       } else {
         timingMsg += " · AI Spam Shield off";
       }
@@ -538,12 +677,15 @@
       metaBar.textContent = timingMsg;
 
       resultsList.replaceChildren();
-      const items = data.results || [];
       if (items.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty-state";
-        empty.textContent = "No matching pages found with the current filters. Try turning off Small Indie Sites Only or trying broader words.";
+        empty.textContent =
+          currentPage > 1
+            ? "You've reached the end of matching results for this search. Use Previous below or jump back to Page 1."
+            : "No matching pages found with the current filters. Try turning off Small Indie Sites Only or trying broader words.";
         resultsList.appendChild(empty);
+        renderPagination(data);
         return;
       }
 
@@ -644,19 +786,27 @@
 
         resultsList.appendChild(card);
       }
+
+      renderPagination(data);
     }
 
-    async function runSearch(qText) {
-      if (!qText) return;
+    async function runSearch(qText, page = 1, { scrollTop = false } = {}) {
+      if (!qText || isSearching) return;
+      isSearching = true;
       searchBtn.disabled = true;
       searchBtn.textContent = "Searching...";
-      metaBar.textContent = "Searching local index...";
+      for (const pbtn of paginationNav.querySelectorAll("button")) {
+        pbtn.disabled = true;
+      }
+      metaBar.textContent = page > 1 ? "Loading page " + page + "..." : "Searching local index...";
       try {
         const resp = await fetch("/api/search", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             query: qText,
+            page,
+            per_page: 10,
             top_k: 10,
             use_ai_shield: aiShieldToggle.checked,
             indie_only: indieOnlyToggle.checked,
@@ -669,10 +819,14 @@
           return;
         }
         renderResults(data);
+        if (scrollTop) {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
         refreshStatus();
       } catch (err) {
         metaBar.textContent = "Could not reach local Meridian server.";
       } finally {
+        isSearching = false;
         searchBtn.disabled = false;
         searchBtn.textContent = "Search";
       }
@@ -680,32 +834,32 @@
 
     searchForm.addEventListener("submit", (ev) => {
       ev.preventDefault();
-      runSearch(queryInput.value.trim());
+      runSearch(queryInput.value.trim(), 1);
     });
 
     for (const btn of document.querySelectorAll("[data-sample]")) {
       btn.addEventListener("click", () => {
         const q = btn.getAttribute("data-sample") || "";
         queryInput.value = q;
-        runSearch(q);
+        runSearch(q, 1);
       });
     }
 
     aiShieldToggle.addEventListener("change", () => {
       if (queryInput.value.trim() && lastSearchData) {
-        runSearch(queryInput.value.trim());
+        runSearch(queryInput.value.trim(), 1);
       }
     });
 
     indieOnlyToggle.addEventListener("change", () => {
       if (queryInput.value.trim() && lastSearchData) {
-        runSearch(queryInput.value.trim());
+        runSearch(queryInput.value.trim(), 1);
       }
     });
 
     verifyLinksToggle.addEventListener("change", () => {
       if (queryInput.value.trim() && lastSearchData) {
-        runSearch(queryInput.value.trim());
+        runSearch(queryInput.value.trim(), 1);
       }
     });
 

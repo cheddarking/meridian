@@ -18,6 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("query", type=str, help="Search query text.")
     parser.add_argument("--corpus", type=Path, default=None)
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--page", type=int, default=1, help="1-based results page number.")
     parser.add_argument(
         "--rerank",
         action="store_true",
@@ -39,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         res = engine.search(
             args.query,
             top_k=max(1, args.top_k),
+            page=max(1, args.page),
             use_ai_shield=args.rerank,
             verify_links=False if args.no_verify_links else None,
         )
@@ -58,8 +60,18 @@ def main(argv: list[str] | None = None) -> int:
             f"(hid {res.get('dead_links_hidden', 0)} dead)"
         )
     slice_info = f", {st['num_shards']} slices" if st.get("sharded") else ""
+    page_num = int(res.get("page", 1))
+    total_res = int(res.get("total_results", len(res["results"])))
+    total_pages = int(res.get("total_pages", 1))
+    approx = "" if res.get("total_results_exact") else "~"
+    page_info = (
+        f" | page={page_num}/{total_pages} ({approx}{total_res:,} matches)"
+        if (page_num > 1 or total_res > len(res["results"]))
+        else ""
+    )
     print(
-        f"Query: {args.query!r} | corpus={corpus_dir} ({res['total_docs']:,} pages{slice_info}) | {timing}\n"
+        f"Query: {args.query!r} | corpus={corpus_dir} ({res['total_docs']:,} pages{slice_info})"
+        f"{page_info} | {timing}\n"
     )
 
     for item in res["results"]:

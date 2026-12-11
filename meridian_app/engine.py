@@ -8,8 +8,9 @@ import re
 import sqlite3
 import threading
 import time
+from collections import OrderedDict, deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -29,6 +30,10 @@ from oracle1.rust_rank_bridge import (
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _DEFAULT_EMBED_MODEL = "Snowflake/snowflake-arctic-embed-m-v1.5"
+_MAX_DEEP_POOL = 1500
+_RERANK_BLOCK_SIZE = 48
+_MAX_QUERY_CACHE = 24
+_MAX_PAGE = 200
 
 _REFERENCE_SUFFIXES: tuple[str, ...] = (".edu", ".gov", ".ac.uk", ".gov.uk", ".edu.au")
 _REFERENCE_DOMAINS: frozenset[str] = frozenset(
@@ -151,6 +156,20 @@ class _MemoryDocStore:
                 out[int(did)] = doc
         return out
 
+    def filter_indie_ids(self, doc_ids: Sequence[int]) -> list[int]:
+        """Return deduplicated doc_ids with `authority == 0.0`, preserving order."""
+        out: list[int] = []
+        seen: set[int] = set()
+        for raw_id in doc_ids:
+            did = int(raw_id)
+            if did in seen:
+                continue
+            seen.add(did)
+            doc = self._docs.get(did)
+            if doc is not None and float(doc.authority) == 0.0:
+                out.append(did)
+        return out
+
     def close(self) -> None:
         return None
 
@@ -182,24 +201,44 @@ class _SqliteDocStore:
         unique_ids = list(dict.fromkeys(int(x) for x in doc_ids))
         if not unique_ids:
             return {}
-        placeholders = ",".join("?" for _ in unique_ids)
-        sql = (
-            f"SELECT doc_id, title, url, domain, authority, source, text "
-            f"FROM docs WHERE doc_id IN ({placeholders});"
-        )
-        rows = self._get_conn().execute(sql, unique_ids).fetchall()
+        conn = self._get_conn()
         out: dict[int, _StoredDoc] = {}
-        for did, title, url, dom, auth, src, text in rows:
-            out[int(did)] = _StoredDoc(
-                doc_id=int(did),
-                title=str(title),
-                url=str(url),
-                domain=str(dom),
-                authority=float(auth),
-                source=str(src),
-                text=str(text),
+        for off in range(0, len(unique_ids), 500):
+            chunk = unique_ids[off : off + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            sql = (
+                f"SELECT doc_id, title, url, domain, authority, source, text "
+                f"FROM docs WHERE doc_id IN ({placeholders});"
             )
+            rows = conn.execute(sql, chunk).fetchall()
+            for did, title, url, dom, auth, src, text in rows:
+                out[int(did)] = _StoredDoc(
+                    doc_id=int(did),
+                    title=str(title),
+                    url=str(url),
+                    domain=str(dom),
+                    authority=float(auth),
+                    source=str(src),
+                    text=str(text),
+                )
         return out
+
+    def filter_indie_ids(self, doc_ids: Sequence[int]) -> list[int]:
+        """Return deduplicated SQLite doc_ids with `authority = 0.0`, preserving order."""
+        unique_ids = list(dict.fromkeys(int(x) for x in doc_ids))
+        if not unique_ids:
+            return []
+        indie_set: set[int] = set()
+        conn = self._get_conn()
+        for off in range(0, len(unique_ids), 500):
+            chunk = unique_ids[off : off + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT doc_id FROM docs WHERE doc_id IN ({placeholders}) AND authority = 0.0;",
+                chunk,
+            ).fetchall()
+            indie_set.update(int(row[0]) for row in rows)
+        return [did for did in unique_ids if did in indie_set]
 
     def close(self) -> None:
         with self._lock:
@@ -208,6 +247,22 @@ class _SqliteDocStore:
             self._conns.clear()
         if hasattr(self._local, "conn"):
             delattr(self._local, "conn")
+
+
+@dataclass
+class _QuerySession:
+    """Cached deep candidate pool and incrementally reranked/verified pages for a query."""
+
+    raw_candidate_ids: list[int]
+    raw_cursor: int = 0
+    eligible_found: int = 0
+    reranked_queue: deque[_StoredDoc] = field(default_factory=deque)
+    verified_docs: list[_StoredDoc] = field(default_factory=list)
+    seen_doc_ids: set[int] = field(default_factory=set)
+    inj_map: dict[int, bool] = field(default_factory=dict)
+    dead_links_hidden: int = 0
+    exhausted: bool = False
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def _build_sqlite_index_lazy(cdir: Path, embed_model: str) -> bytes:
@@ -290,6 +345,8 @@ class MeridianSearchEngine:
         )
 
         self._model_lock = threading.Lock()
+        self._qcache_lock = threading.Lock()
+        self._query_cache: OrderedDict[tuple[Any, ...], _QuerySession] = OrderedDict()
         self._custom_embedder = query_embedder
         self._st_model: Any = None
         self._reranker: RustEpistemicReranker | None = reranker
@@ -435,6 +492,10 @@ class MeridianSearchEngine:
         tmp.write_text(json.dumps(self._bookmarks, indent=2), encoding="utf-8")
         tmp.replace(self._bookmarks_path)
 
+    def _clear_query_cache(self) -> None:
+        with self._qcache_lock:
+            self._query_cache.clear()
+
     def list_bookmarks(self) -> list[str]:
         with self._bm_lock:
             return list(self._bookmarks)
@@ -447,14 +508,18 @@ class MeridianSearchEngine:
             if norm not in self._bookmarks:
                 self._bookmarks.append(norm)
                 self._save_bookmarks_unlocked()
-            return list(self._bookmarks)
+            out = list(self._bookmarks)
+        self._clear_query_cache()
+        return out
 
     def remove_bookmark(self, domain: str) -> list[str]:
         norm = _normalize_domain(domain)
         with self._bm_lock:
             self._bookmarks = [d for d in self._bookmarks if d != norm]
             self._save_bookmarks_unlocked()
-            return list(self._bookmarks)
+            out = list(self._bookmarks)
+        self._clear_query_cache()
+        return out
 
     def _get_or_load_embedder_unlocked(self) -> Any:
         if self._st_model is None:
@@ -633,68 +698,81 @@ class MeridianSearchEngine:
                 overflow.append(did)
         return capped + overflow, snippet_kwic, inj_map
 
-    def search(
+    def _fill_reranked_block(
         self,
-        query: str,
+        session: _QuerySession,
+        clean_q: str,
         *,
-        top_k: int = 10,
-        use_ai_shield: bool = True,
-        indie_only: bool = False,
-        verify_links: bool | None = None,
-    ) -> dict[str, Any]:
-        clean_q = query.strip()
-        if not clean_q:
-            raise ValueError("Search query cannot be empty")
-        eff_k = max(1, min(int(top_k), 50))
+        use_ai_shield: bool,
+        indie_only: bool,
+        per_page: int,
+        bm_set: set[str],
+    ) -> float:
+        """Pull and rank the next up-to-48 unseen candidates into `session.reranked_queue`."""
+        total_raw = len(session.raw_candidate_ids)
+        eligible_ids: list[int] = []
+        picked_set: set[int] = set()
 
-        t_total0 = time.perf_counter()
+        if not indie_only:
+            while session.raw_cursor < total_raw and len(eligible_ids) < _RERANK_BLOCK_SIZE:
+                take = _RERANK_BLOCK_SIZE - len(eligible_ids)
+                chunk = session.raw_candidate_ids[session.raw_cursor : session.raw_cursor + take]
+                session.raw_cursor += len(chunk)
+                for raw_id in chunk:
+                    did = int(raw_id)
+                    if did not in session.seen_doc_ids and did not in picked_set:
+                        picked_set.add(did)
+                        eligible_ids.append(did)
+        else:
+            scan_step = 256
+            while session.raw_cursor < total_raw and len(eligible_ids) < _RERANK_BLOCK_SIZE:
+                scan = session.raw_candidate_ids[session.raw_cursor : session.raw_cursor + scan_step]
+                indie_hits = [
+                    did
+                    for did in self._doc_store.filter_indie_ids(scan)
+                    if did not in session.seen_doc_ids and did not in picked_set
+                ]
+                needed = _RERANK_BLOCK_SIZE - len(eligible_ids)
+                if len(indie_hits) > needed:
+                    taken = indie_hits[:needed]
+                    eligible_ids.extend(taken)
+                    picked_set.update(taken)
+                    last_pos = scan.index(taken[-1])
+                    session.raw_cursor += last_pos + 1
+                else:
+                    eligible_ids.extend(indie_hits)
+                    picked_set.update(indie_hits)
+                    session.raw_cursor += len(scan)
 
-        t_emb0 = time.perf_counter()
-        q_vec = self._embed_query(clean_q)
-        embed_ms = (time.perf_counter() - t_emb0) * 1000.0
+        session.eligible_found += len(eligible_ids)
+        if not eligible_ids:
+            return 0.0
 
-        q_tokens = _TOKEN_RE.findall(clean_q.lower())
-        pool_k = (
-            64
-            if self._is_sqlite_corpus
-            else (48 if (use_ai_shield or indie_only or eff_k > 10) else max(24, eff_k))
-        )
-
-        t_rust0 = time.perf_counter()
-        candidate_ids = self.index.search(q_vec, q_tokens, top_k=pool_k)
-        rust_search_ms = (time.perf_counter() - t_rust0) * 1000.0
-
-        docs_map = self._doc_store.get_many(candidate_ids)
-        bm_set = set(self.list_bookmarks())
+        docs_map = self._doc_store.get_many(eligible_ids)
+        present_ids = [did for did in eligible_ids if did in docs_map]
+        if not present_ids:
+            return 0.0
 
         ai_shield_ms = 0.0
-        inj_map: dict[int, bool] = {}
-
         if self._is_sqlite_corpus and (self._custom_embedder is None or self._reranker is not None):
-            eligible_ids = [
-                did
-                for did in candidate_ids
-                if did in docs_map and (not indie_only or float(docs_map[did].authority) == 0.0)
-            ][:48]
             t_ai0 = time.perf_counter()
-            ordered_ids, _, inj_map = self._rank_sqlite_candidates(
+            ordered_ids, _, block_inj = self._rank_sqlite_candidates(
                 clean_q,
-                eligible_ids,
+                present_ids,
                 docs_map,
                 use_ai_shield=use_ai_shield,
                 indie_only=indie_only,
                 bm_set=bm_set,
             )
             ai_shield_ms = (time.perf_counter() - t_ai0) * 1000.0
+            session.inj_map.update(block_inj)
         else:
-            ordered_ids = list(candidate_ids)
+            ordered_ids = list(present_ids)
             if use_ai_shield and ordered_ids:
                 t_ai0 = time.perf_counter()
                 cands: list[RerankCandidate] = []
-                for rank, did in enumerate(ordered_ids[:48]):
-                    stored = docs_map.get(did)
-                    if stored is None:
-                        continue
+                for rank, did in enumerate(ordered_ids):
+                    stored = docs_map[did]
                     rerank_text = (
                         f"{stored.title}. {stored.text}"
                         if stored.title and not stored.text.startswith(stored.title)
@@ -719,9 +797,12 @@ class MeridianSearchEngine:
                     ordered_ids = rr.rerank(clean_q, cands, top_k=len(cands))
                 ai_shield_ms = (time.perf_counter() - t_ai0) * 1000.0
 
-            # Legacy bookmark promotion for synthetic / 50k JSONL datasets
+            for did in present_ids:
+                if did not in session.inj_map:
+                    session.inj_map[did] = detect_prompt_injection_rust(docs_map[did].text)
+
             if bm_set and ordered_ids:
-                safe_window = max(eff_k + 8, 20)
+                safe_window = max(per_page + 8, 20)
                 bm_hits: list[int] = []
                 other_hits: list[int] = []
                 tail_hits = ordered_ids[safe_window:]
@@ -730,24 +811,91 @@ class MeridianSearchEngine:
                     if doc is None:
                         continue
                     norm_dom = _normalize_domain(doc.domain)
-                    if norm_dom in bm_set and not detect_prompt_injection_rust(doc.text):
+                    if norm_dom in bm_set and not session.inj_map.get(did, False):
                         bm_hits.append(did)
                     else:
                         other_hits.append(did)
                 ordered_ids = bm_hits + other_hits + tail_hits
 
-        filtered_docs: list[_StoredDoc] = []
-        seen: set[int] = set()
         for did in ordered_ids:
-            if did in seen:
+            if did in session.seen_doc_ids:
                 continue
             doc = docs_map.get(did)
             if doc is None:
                 continue
-            seen.add(did)
-            if indie_only and float(doc.authority) != 0.0:
-                continue
-            filtered_docs.append(doc)
+            session.seen_doc_ids.add(did)
+            session.reranked_queue.append(doc)
+        return ai_shield_ms
+
+    def _get_or_create_query_session(
+        self,
+        clean_q: str,
+        *,
+        use_ai_shield: bool,
+        indie_only: bool,
+        verify_links: bool,
+        bm_set: set[str],
+    ) -> tuple[_QuerySession, bool, float, float]:
+        cache_key = (
+            clean_q,
+            bool(use_ai_shield),
+            bool(indie_only),
+            bool(verify_links),
+            tuple(sorted(bm_set)),
+        )
+        with self._qcache_lock:
+            cached = self._query_cache.get(cache_key)
+            if cached is not None:
+                self._query_cache.move_to_end(cache_key)
+                return cached, True, 0.0, 0.0
+
+        t_emb0 = time.perf_counter()
+        q_vec = self._embed_query(clean_q)
+        embed_ms = (time.perf_counter() - t_emb0) * 1000.0
+
+        q_tokens = _TOKEN_RE.findall(clean_q.lower())
+        pool_k = min(self.num_docs, _MAX_DEEP_POOL) if self.num_docs > 0 else 0
+
+        t_rust0 = time.perf_counter()
+        candidate_ids = (
+            [int(x) for x in self.index.search(q_vec, q_tokens, top_k=pool_k)]
+            if pool_k > 0
+            else []
+        )
+        rust_search_ms = (time.perf_counter() - t_rust0) * 1000.0
+
+        new_session = _QuerySession(raw_candidate_ids=candidate_ids)
+        with self._qcache_lock:
+            existing = self._query_cache.get(cache_key)
+            if existing is not None:
+                self._query_cache.move_to_end(cache_key)
+                return existing, True, 0.0, 0.0
+            self._query_cache[cache_key] = new_session
+            self._query_cache.move_to_end(cache_key)
+            while len(self._query_cache) > _MAX_QUERY_CACHE:
+                self._query_cache.popitem(last=False)
+            return new_session, False, embed_ms, rust_search_ms
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 10,
+        page: int = 1,
+        per_page: int | None = None,
+        use_ai_shield: bool = True,
+        indie_only: bool = False,
+        verify_links: bool | None = None,
+    ) -> dict[str, Any]:
+        clean_q = query.strip()
+        if not clean_q:
+            raise ValueError("Search query cannot be empty")
+        eff_page = int(page)
+        if eff_page < 1 or eff_page > _MAX_PAGE:
+            raise ValueError(f"Page must be between 1 and {_MAX_PAGE}")
+        eff_per_page = max(1, min(int(per_page if per_page is not None else top_k), 50))
+        start = (eff_page - 1) * eff_per_page
+        end = eff_page * eff_per_page
 
         has_link_probe = self._custom_link_checker is not None or self._link_cache is not None
         if verify_links is None:
@@ -755,45 +903,85 @@ class MeridianSearchEngine:
         else:
             eff_verify_links = bool(verify_links) and has_link_probe
 
-        dead_links_hidden = 0
-        link_check_ms = 0.0
-        selected_docs: list[_StoredDoc]
-        if eff_verify_links and filtered_docs:
-            t_lk0 = time.perf_counter()
-            probe_fn = (
-                self._custom_link_checker
-                if self._custom_link_checker is not None
-                else self._link_cache.check_batch  # type: ignore[union-attr]
-            )
-            first_n = min(len(filtered_docs), max(eff_k + 8, 18))
-            status_map = probe_fn([d.url for d in filtered_docs[:first_n]])
-            selected_docs = []
-            for d in filtered_docs[:first_n]:
-                if status_map.get(d.url, True):
-                    selected_docs.append(d)
-                else:
-                    dead_links_hidden += 1
+        t_total0 = time.perf_counter()
+        bm_set = set(self.list_bookmarks())
+        session, cache_hit, embed_ms, rust_search_ms = self._get_or_create_query_session(
+            clean_q,
+            use_ai_shield=use_ai_shield,
+            indie_only=indie_only,
+            verify_links=eff_verify_links,
+            bm_set=bm_set,
+        )
 
-            if len(selected_docs) < eff_k and first_n < len(filtered_docs):
-                second_batch = filtered_docs[first_n : min(len(filtered_docs), first_n + 16)]
-                status_map2 = probe_fn([d.url for d in second_batch])
-                for d in second_batch:
-                    if status_map2.get(d.url, True):
-                        selected_docs.append(d)
-                    else:
-                        dead_links_hidden += 1
-            link_check_ms = (time.perf_counter() - t_lk0) * 1000.0
-        else:
-            selected_docs = filtered_docs
+        ai_shield_ms = 0.0
+        link_check_ms = 0.0
+        probe_fn = (
+            self._custom_link_checker
+            if self._custom_link_checker is not None
+            else (self._link_cache.check_batch if self._link_cache is not None else None)
+        )
+
+        with session.lock:
+            while len(session.verified_docs) < end and not session.exhausted:
+                if not session.reranked_queue:
+                    if session.raw_cursor >= len(session.raw_candidate_ids):
+                        session.exhausted = True
+                        break
+                    ai_shield_ms += self._fill_reranked_block(
+                        session,
+                        clean_q,
+                        use_ai_shield=use_ai_shield,
+                        indie_only=indie_only,
+                        per_page=eff_per_page,
+                        bm_set=bm_set,
+                    )
+                    if not session.reranked_queue and session.raw_cursor >= len(
+                        session.raw_candidate_ids
+                    ):
+                        session.exhausted = True
+                        break
+                    continue
+
+                if eff_verify_links and probe_fn is not None:
+                    needed = end - len(session.verified_docs)
+                    batch_n = min(len(session.reranked_queue), max(needed + 6, 16), 48)
+                    batch_docs = [session.reranked_queue.popleft() for _ in range(batch_n)]
+                    t_lk0 = time.perf_counter()
+                    status_map = probe_fn([d.url for d in batch_docs])
+                    link_check_ms += (time.perf_counter() - t_lk0) * 1000.0
+                    for d in batch_docs:
+                        if status_map.get(d.url, True):
+                            session.verified_docs.append(d)
+                        else:
+                            session.dead_links_hidden += 1
+                else:
+                    take = min(len(session.reranked_queue), end - len(session.verified_docs))
+                    for _ in range(take):
+                        session.verified_docs.append(session.reranked_queue.popleft())
+
+                session.exhausted = (
+                    session.raw_cursor >= len(session.raw_candidate_ids)
+                    and len(session.reranked_queue) == 0
+                )
+
+            page_docs = list(session.verified_docs[start:end])
+            dead_links_hidden = session.dead_links_hidden
+            verified_count = len(session.verified_docs)
+            raw_total = len(session.raw_candidate_ids)
+            raw_cursor = session.raw_cursor
+            eligible_found = session.eligible_found
+            queued_n = len(session.reranked_queue)
+            exhausted = session.exhausted
+            inj_snapshot = {d.doc_id: session.inj_map.get(d.doc_id, False) for d in page_docs}
 
         results: list[dict[str, Any]] = []
-        for doc in selected_docs[:eff_k]:
+        for idx, doc in enumerate(page_docs):
             norm_dom = _normalize_domain(doc.domain)
             _, _, _, kwic = extract_spans_and_kwic_rust(doc.text, clean_q, max_words=55)
             snippet = kwic or " ".join(doc.text.split()[:55])
             results.append(
                 {
-                    "rank": len(results) + 1,
+                    "rank": start + idx + 1,
                     "doc_id": int(doc.doc_id),
                     "title": doc.title or doc.domain,
                     "source": doc.source,
@@ -804,16 +992,47 @@ class MeridianSearchEngine:
                     "is_indie": float(doc.authority) == 0.0,
                     "is_bookmarked": norm_dom in bm_set,
                     "originality_score": round(self._get_mdl(doc.doc_id), 3),
-                    "injection_flagged": inj_map.get(
+                    "injection_flagged": inj_snapshot.get(
                         doc.doc_id, detect_prompt_injection_rust(doc.text)
                     ),
                 }
             )
 
+        if exhausted:
+            estimated_total = verified_count
+        else:
+            remaining_raw = max(0, raw_total - raw_cursor)
+            if indie_only and raw_cursor > 0:
+                est_rem_eligible = remaining_raw * (eligible_found / raw_cursor)
+            else:
+                est_rem_eligible = float(remaining_raw)
+            est_eligible_rem_total = queued_n + est_rem_eligible
+            checked_total = verified_count + dead_links_hidden
+            if eff_verify_links and checked_total > 0:
+                live_rate = verified_count / checked_total
+                est_rem_live = round(est_eligible_rem_total * live_rate)
+            else:
+                est_rem_live = round(est_eligible_rem_total)
+            estimated_total = max(verified_count + 1, verified_count + int(est_rem_live))
+
+        has_prev = eff_page > 1
+        has_more = (verified_count > end) or (not exhausted)
+        total_pages = max(1, math.ceil(estimated_total / eff_per_page))
+        if has_more:
+            total_pages = max(total_pages, eff_page + 1)
+
         total_ms = (time.perf_counter() - t_total0) * 1000.0
         return {
             "query": clean_q,
             "total_docs": self.num_docs,
+            "page": eff_page,
+            "per_page": eff_per_page,
+            "total_results": estimated_total,
+            "total_results_exact": bool(exhausted),
+            "total_pages": total_pages,
+            "has_prev": has_prev,
+            "has_more": has_more,
+            "cached_query": cache_hit,
             "use_ai_shield": bool(use_ai_shield),
             "indie_only": bool(indie_only),
             "verify_links": bool(eff_verify_links),
@@ -853,6 +1072,7 @@ class MeridianSearchEngine:
         return payload
 
     def close(self) -> None:
+        self._clear_query_cache()
         if isinstance(self.index, ShardedMeridianIndex):
             self.index.close()
         self._doc_store.close()

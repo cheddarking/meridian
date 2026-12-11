@@ -86,6 +86,10 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query cannot be empty"})
                     return
                 top_k = int(body.get("top_k", 10))
+                raw_page = body.get("page")
+                page = 1 if raw_page is None else int(raw_page)
+                raw_per = body.get("per_page")
+                per_page = None if raw_per is None else int(raw_per)
                 use_ai_shield = bool(body.get("use_ai_shield", True))
                 indie_only = bool(body.get("indie_only", False))
                 raw_vl = body.get("verify_links")
@@ -93,6 +97,8 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                 res = self.server.engine.search(
                     query,
                     top_k=top_k,
+                    page=page,
+                    per_page=per_page,
                     use_ai_shield=use_ai_shield,
                     indie_only=indie_only,
                     verify_links=verify_links,
@@ -110,7 +116,7 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-        except (ValueError, json.JSONDecodeError) as exc:
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 
     def do_DELETE(self) -> None:

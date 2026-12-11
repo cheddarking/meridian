@@ -195,7 +195,7 @@ class LinkHealthCache:
         urls: Sequence[str],
         *,
         timeout_s: float = 1.8,
-        max_workers: int = 12,
+        max_workers: int = 16,
     ) -> dict[str, bool]:
         """Return `{url: is_alive}` checking uncached/expired URLs concurrently."""
         unique_urls = list(dict.fromkeys(u for u in urls if u))

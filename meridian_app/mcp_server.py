@@ -23,8 +23,13 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                 "query": {"type": "string", "description": "Plain-English or exact keyword query."},
                 "top_k": {
                     "type": "integer",
-                    "description": "Number of results to return (1-50, default 10).",
+                    "description": "Number of results per page (1-50, default 10).",
                     "default": 10,
+                },
+                "page": {
+                    "type": "integer",
+                    "description": "1-based result page number (1-200, default 1).",
+                    "default": 1,
                 },
                 "use_ai_shield": {
                     "type": "boolean",
@@ -123,9 +128,11 @@ class McpProtocolHandler:
                 if not isinstance(query, str) or not query.strip():
                     return self._error(req_id, -32602, "`query` must be a non-empty string")
                 raw_vl = args.get("verify_links")
+                raw_page = args.get("page", 1)
                 payload = self.engine.search(
                     query,
                     top_k=int(args.get("top_k", 10)),
+                    page=1 if raw_page is None else int(raw_page),
                     use_ai_shield=bool(args.get("use_ai_shield", True)),
                     indie_only=bool(args.get("indie_only", False)),
                     verify_links=None if raw_vl is None else bool(raw_vl),
