@@ -27,8 +27,9 @@ from meridian_app.live_crawl import (
     fetch_rss_feed_items,
     ingest_articles_into_corpus,
 )
+from meridian_app.peers import decode_peer_invite, validate_peer_addr
 from meridian_app.sharded_index import ShardedMeridianIndex
-from meridian_app.swarm_index import SwarmMeridianIndex
+from meridian_app.swarm_index import SwarmMeridianIndex, SwarmPeer
 from meridian_app.synthesizer import LocalSynthesizer
 from meridian_app.trust_lenses import (
     TrustLens,
@@ -37,6 +38,7 @@ from meridian_app.trust_lenses import (
     score_domains_with_lenses_rust,
 )
 from meridian_app.trust_lenses import normalize_domain as _normalize_domain
+from meridian_app.webindex_publisher import fetch_well_known_webindex
 from oracle1.corpus import BenchmarkDataset, CrawlDocument, load_external_benchmark
 from oracle1.reranker import RerankCandidate, RerankerConfig
 from oracle1.rust_bridge import MeridianIndex
@@ -621,6 +623,62 @@ class MeridianSearchEngine:
         self._clear_query_cache()
         return updated
 
+    def list_peers(self) -> list[dict[str, Any]]:
+        if not isinstance(self.index, SwarmMeridianIndex):
+            return []
+        return self.index.list_peers_info()
+
+    def export_peers_directory(self) -> dict[str, Any]:
+        if not isinstance(self.index, SwarmMeridianIndex):
+            return {
+                "format": "meridian-swarm/v1",
+                "swarm_mode": False,
+                "num_shards": getattr(self.index, "num_shards", 0),
+                "replicas": 0,
+                "onion_hops": 0,
+                "peers": [],
+            }
+        return self.index.export_public_directory()
+
+    def join_peer(
+        self,
+        invite_or_dict: str | dict[str, Any],
+        *,
+        verify_ping: bool = True,
+    ) -> dict[str, Any]:
+        if not isinstance(self.index, SwarmMeridianIndex):
+            raise ValueError("Dynamic peer joining requires Meridian to be running in P2P swarm mode")
+        if isinstance(invite_or_dict, str):
+            peer = decode_peer_invite(invite_or_dict)
+        elif isinstance(invite_or_dict, dict):
+            raw = dict(invite_or_dict)
+            raw["addr"] = validate_peer_addr(str(raw.get("addr") or ""))
+            peer = SwarmPeer.from_dict(raw)
+        else:
+            raise ValueError("Expected peer invite string or descriptor object")
+        joined = self.index.add_peer(peer, verify_ping=verify_ping)
+        self._clear_query_cache()
+        return joined
+
+    def bootstrap_peers(
+        self,
+        bootstrap_url: str,
+        *,
+        verify_ping: bool = True,
+    ) -> dict[str, Any]:
+        if not isinstance(self.index, SwarmMeridianIndex):
+            raise ValueError("Bootstrap peer discovery requires Meridian to be running in P2P swarm mode")
+        summary = self.index.bootstrap_from_url(bootstrap_url, verify_ping=verify_ping)
+        self._clear_query_cache()
+        return summary
+
+    def remove_peer(self, peer_id: int) -> list[dict[str, Any]]:
+        if not isinstance(self.index, SwarmMeridianIndex):
+            raise ValueError("Removing swarm peers requires Meridian to be running in P2P swarm mode")
+        updated = self.index.remove_peer(peer_id)
+        self._clear_query_cache()
+        return updated
+
     def _get_or_load_embedder_unlocked(self) -> Any:
         if self._st_model is None:
             import torch
@@ -1119,14 +1177,24 @@ class MeridianSearchEngine:
         topic: str | None = None,
         url: str | None = None,
         feed_url: str | None = None,
+        webindex_url: str | None = None,
         max_docs: int = 10,
         pow_bits: int = 12,
+        allow_loopback_webindex_for_tests: bool = False,
     ) -> dict[str, Any]:
-        """Crawl fresh live pages/studies, mint Rust MWI1 capsules, and push to swarm peers."""
+        """Crawl fresh live pages, studies, or `/.well-known/webindex` capsules."""
         if self._hot_delta_store is None:
             raise ValueError("Live crawling requires a disk-backed SQLite corpus directory")
         eff_max = max(1, min(int(max_docs), 30))
-        if url and url.strip():
+        eff_pow = max(4, min(20, int(pow_bits)))
+        if webindex_url and webindex_url.strip():
+            articles = fetch_well_known_webindex(
+                webindex_url.strip(),
+                min_pow_bits=eff_pow,
+                max_docs=eff_max,
+                allow_loopback_for_tests=allow_loopback_webindex_for_tests,
+            )
+        elif url and url.strip():
             art, status = crawl_url_polite(url.strip())
             if art is None:
                 raise ValueError(f"Could not crawl URL ({status})")
@@ -1136,7 +1204,7 @@ class MeridianSearchEngine:
         elif topic and topic.strip():
             articles = fetch_fresh_research_for_topic(topic.strip(), max_results=eff_max)
         else:
-            raise ValueError("Provide a non-empty `topic`, `url`, or `feed_url`")
+            raise ValueError("Provide a non-empty `topic`, `url`, `feed_url`, or `webindex_url`")
 
         cents = getattr(self.index, "centroids", None)
         swarm_idx = self.index if isinstance(self.index, SwarmMeridianIndex) else None
@@ -1146,7 +1214,7 @@ class MeridianSearchEngine:
             embed_fn=self._embed_documents,
             atlas_centroids=cents,
             swarm_index=swarm_idx,
-            pow_bits=max(4, min(20, int(pow_bits))),
+            pow_bits=eff_pow,
         )
         self._clear_query_cache()
         return summary

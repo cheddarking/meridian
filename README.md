@@ -104,6 +104,43 @@ uv run python scripts/crawl_fresh.py --corpus data/seed_10m --topic "ovarian can
 uv run python scripts/search_demo.py "ovarian cancer research" --corpus data/seed_10m --prefer-recent --lens medical-evidence --top-k 5 --rerank --summarize
 ```
 
+## One-Command Install & Unified `meridian` CLI
+
+```bash
+# Compile Rust release libraries, install the `meridian` entrypoint, and verify setup
+./scripts/install_meridian.sh
+uv run meridian doctor
+
+# Launch browser UI, local 6-node encrypted swarm, search, or MCP from one command
+uv run meridian start --port 8787
+uv run meridian swarm --nodes 6 --replicas 3 --web-port 8787
+uv run meridian search "ovarian cancer research" --lens medical-evidence --prefer-recent --rerank --summarize
+```
+
+## Connecting Multiple Computers
+
+```bash
+# Machine A (hosts topic slices 0–7 and prints a copy-pasteable meridian://peer/... invite link)
+uv run meridian node --shards 0,1,2,3,4,5,6,7 --bind 0.0.0.0:9101 --advertise MACHINE_A_IP:9101 --allow-public-relays
+
+# Machine B (bootstraps all reachable peers from Machine A or joins a single invite link)
+uv run meridian start --bootstrap http://MACHINE_A_IP:8787
+uv run meridian join --target http://127.0.0.1:8787 --invite "meridian://peer/..."
+```
+
+## Publishing `/.well-known/webindex` & Docker Compose Swarm
+
+```bash
+# Sign a folder of .md/.html pages into a Rust MWI1 /.well-known/webindex bundle
+uv run meridian publish --domain mysite.org --input ./site_docs --output ./site_docs/.well-known/webindex
+
+# Directly verify & ingest any site's /.well-known/webindex capsule into your local index
+uv run meridian crawl --webindex https://mysite.org/.well-known/webindex
+
+# Or run a 3-node multi-container P2P swarm + web UI with Docker Compose
+docker compose up --build
+```
+
 ## Repository Structure
 
 ```text
@@ -112,7 +149,9 @@ meridian/
 ├── AGENTS.md                                 # Cross-agent contract (Antigravity, Pi, OpenCode, Codex)
 ├── CLAUDE.md                                 # @AGENTS.md shim for Claude Code
 ├── Cargo.toml                                # Phase-B Rust workspace root
+├── Dockerfile                                # Multi-stage Rust + slim Python container image
 ├── README.md
+├── docker-compose.yml                        # 3-node meridian-node + meridian-web P2P container stack
 ├── pyproject.toml
 ├── crates/
 │   ├── meridian-compress/                    # Zero-dep Rust MRD1 v1/v2 encoder, L1-LUT RaBitQ search & C-ABI
@@ -138,22 +177,26 @@ meridian/
 │   └── shinkaevolve_config.yaml              # ShinkaEvolve config targeting oracle1/
 ├── meridian_app/
 │   ├── __init__.py
+│   ├── cli.py                                # Unified `meridian` CLI (doctor, start, swarm, node, join, publish)
 │   ├── engine.py                             # Thread-safe warm search engine + Grassroots bookmark store
 │   ├── freshness.py                          # Publication-year extraction & Prefer Recent ranking helper
 │   ├── link_health.py                        # SSRF-safe parallel HTTP live link verifier + disk cache
 │   ├── live_crawl.py                         # Polite web/research crawler + Rust MWI1 PoW + hot_deltas.sqlite
 │   ├── mcp_server.py                         # Zero-dependency JSON-RPC 2.0 stdio MCP tool server
+│   ├── peers.py                              # Shareable `meridian://peer/...` invites & bootstrap peer discovery
 │   ├── server.py                             # Local ThreadingHTTPServer serving UI & /api/* JSON endpoints
 │   ├── sharded_index.py                      # Tier-0B Semantic Atlas router + lazy multi-shard MRD2 builder/loader
-│   ├── swarm_index.py                        # HRW slice-replication router & MNET v1 2-hop onion transport
+│   ├── swarm_index.py                        # HRW slice-replication router, dynamic peer join & 2-hop onion transport
 │   ├── synthesizer.py                        # Private on-device Local AI cited answer synthesizer & injection guard
 │   ├── trust_lenses.py                       # Shareable meridian-lens/v1 Trust Lenses backed by Rust PPR
+│   ├── webindex_publisher.py                 # Native `/.well-known/webindex` MWI1 emitter & Rust origin verifier
 │   ├── static/
-│   │   └── index.html                        # Private browser UI (Trust Lenses, Local AI Answer, Live Crawl, AI Shield)
+│   │   └── index.html                        # Private browser UI (Trust Lenses, AI Answer, Network & Publishers, Shield)
 │   └── tests/
 │       ├── test_app.py                       # Offline tests for engine, link health, XSS-safe UI, HTTP & MCP
 │       ├── test_freshness_and_crawl.py       # Offline tests for publication freshness, Rust crawl FFI & delta RPC
 │       ├── test_lenses_and_synthesis.py      # Offline tests for Rust Trust Lenses & cited AI synthesis
+│       ├── test_packaging_and_webindex.py    # Offline & multi-node tests for CLI, peer joining & webindex MWI1
 │       ├── test_sharded.py                   # Offline tests for multi-slice atlas, lazy LRU cache & bootstrap
 │       └── test_swarm.py                     # Multi-process meridian-node P2P swarm & failover integration test
 ├── oracle1/
@@ -204,6 +247,7 @@ meridian/
     ├── build_seed_corpus.py                  # Resumable 1M clean Wikipedia + FineWeb-Edu SQLite + MRD2 builder
     ├── build_sharded_seed.py                 # Disk-safe 10M multi-slice Wikipedia + 2025 HTTPS Atlas builder
     ├── crawl_fresh.py                        # Live polite web & scholarly crawler pushing MWI1 hot deltas
+    ├── install_meridian.sh                   # One-command Rust + Python installer & `meridian` CLI verification
     ├── run_local_swarm.py                    # Launch N meridian-node P2P daemons + 2-hop encrypted browser UI
     └── search_demo.py                        # Local CLI search powered by Rust engines (+ --lens, --summarize)
 ```

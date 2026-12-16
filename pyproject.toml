@@ -23,6 +23,9 @@ scale = [
     "sentence-transformers>=3.0",
 ]
 
+[project.scripts]
+meridian = "meridian_app.cli:main"
+
 [tool.setuptools]
 packages = ["oracle1", "oracle2", "oracle3", "meridian_app"]
 

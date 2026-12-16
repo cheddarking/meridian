@@ -125,16 +125,38 @@ _TOOL_DEFS: list[dict[str, Any]] = [
     {
         "name": "meridian_crawl_fresh",
         "description": (
-            "Politely crawl live pages or recent 2025-2026 research papers for a topic/URL, "
-            "mint signed Rust MWI1 capsules, and add them to the live hot-delta index."
+            "Politely crawl live pages, 2025-2026 research papers, or /.well-known/webindex capsules, "
+            "verify MWI1 proofs, and add them to the live hot-delta index."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "topic": {"type": "string", "description": "Fresh topic query to discover recent studies."},
                 "url": {"type": "string", "description": "Specific public http(s) URL to crawl politely."},
+                "webindex_url": {"type": "string", "description": "Domain or URL to verified /.well-known/webindex capsule."},
                 "max_docs": {"type": "integer", "description": "Maximum documents (1-20, default 10).", "default": 10},
             },
+        },
+    },
+    {
+        "name": "meridian_network_peers",
+        "description": (
+            "Inspect online P2P swarm peers, join a remote computer via meridian://peer/ invite, "
+            "bootstrap peers from another Meridian node URL, or remove a peer."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "join_invite", "bootstrap", "remove"],
+                    "description": "Peer network action to run.",
+                },
+                "invite": {"type": "string", "description": "meridian://peer/... invite link to join."},
+                "bootstrap_url": {"type": "string", "description": "Remote Meridian HTTP URL to bootstrap from."},
+                "peer_id": {"type": "integer", "description": "Peer ID to remove."},
+            },
+            "required": ["action"],
         },
     },
 ]
@@ -259,15 +281,46 @@ class McpProtocolHandler:
             elif name == "meridian_crawl_fresh":
                 topic = args.get("topic")
                 url = args.get("url")
-                if (not isinstance(topic, str) or not topic.strip()) and (
-                    not isinstance(url, str) or not url.strip()
-                ):
-                    return self._error(req_id, -32602, "Provide a non-empty `topic` or `url`")
+                webindex_url = args.get("webindex_url")
+                has_t = isinstance(topic, str) and bool(topic.strip())
+                has_u = isinstance(url, str) and bool(url.strip())
+                has_w = isinstance(webindex_url, str) and bool(webindex_url.strip())
+                if not (has_t or has_u or has_w):
+                    return self._error(
+                        req_id, -32602, "Provide a non-empty `topic`, `url`, or `webindex_url`"
+                    )
                 payload = self.engine.crawl_fresh(
-                    topic=topic.strip() if isinstance(topic, str) and topic.strip() else None,
-                    url=url.strip() if isinstance(url, str) and url.strip() else None,
+                    topic=topic.strip() if has_t else None,
+                    url=url.strip() if has_u else None,
+                    webindex_url=webindex_url.strip() if has_w else None,
                     max_docs=int(args.get("max_docs", 10)),
                 )
+            elif name == "meridian_network_peers":
+                action = str(args.get("action") or "").strip().lower()
+                if action == "list":
+                    payload = self.engine.export_peers_directory()
+                elif action == "join_invite":
+                    invite = str(args.get("invite") or "").strip()
+                    if not invite:
+                        return self._error(req_id, -32602, "`invite` is required")
+                    joined = self.engine.join_peer(invite, verify_ping=True)
+                    payload = self.engine.export_peers_directory()
+                    payload["joined"] = joined
+                elif action == "bootstrap":
+                    burl = str(args.get("bootstrap_url") or "").strip()
+                    if not burl:
+                        return self._error(req_id, -32602, "`bootstrap_url` is required")
+                    boot = self.engine.bootstrap_peers(burl, verify_ping=True)
+                    payload = self.engine.export_peers_directory()
+                    payload["bootstrap"] = boot
+                elif action == "remove":
+                    raw_pid = args.get("peer_id")
+                    if raw_pid is None:
+                        return self._error(req_id, -32602, "`peer_id` is required")
+                    self.engine.remove_peer(int(raw_pid))
+                    payload = self.engine.export_peers_directory()
+                else:
+                    return self._error(req_id, -32602, f"Unsupported peer action: {action!r}")
             elif name == "meridian_bookmark_domain":
                 domain = args.get("domain", "")
                 if not isinstance(domain, str) or not domain.strip():

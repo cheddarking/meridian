@@ -5,7 +5,7 @@
 //! and shuts down gracefully on EOF (stdin closed) or process termination.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -18,22 +18,26 @@ struct CliArgs {
     peer_id: u64,
     subnet: u64,
     bind: String,
+    advertise_addr: Option<String>,
     key_hex: String,
     shards_dir: PathBuf,
     shards: Vec<u16>,
     mix_jitter_ms: u64,
     allow_public_relays: bool,
+    keep_alive: bool,
 }
 
 fn parse_args() -> Result<CliArgs, String> {
     let mut peer_id: Option<u64> = None;
     let mut subnet: u64 = 1;
     let mut bind = "127.0.0.1:0".to_string();
+    let mut advertise_addr: Option<String> = None;
     let mut key_hex: Option<String> = None;
     let mut shards_dir: Option<PathBuf> = None;
     let mut shards: Vec<u16> = Vec::new();
     let mut mix_jitter_ms: u64 = 4;
     let mut allow_public_relays = false;
+    let mut keep_alive = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -48,6 +52,14 @@ fn parse_args() -> Result<CliArgs, String> {
             }
             "--bind" => {
                 bind = args.next().ok_or("Missing value for --bind")?;
+            }
+            "--advertise-addr" => {
+                let v = args.next().ok_or("Missing value for --advertise-addr")?;
+                let trimmed = v.trim();
+                if trimmed.is_empty() {
+                    return Err("--advertise-addr cannot be empty".to_string());
+                }
+                advertise_addr = Some(trimmed.to_string());
             }
             "--key-hex" => {
                 key_hex = Some(args.next().ok_or("Missing value for --key-hex")?);
@@ -77,6 +89,9 @@ fn parse_args() -> Result<CliArgs, String> {
             "--allow-public-relays" => {
                 allow_public_relays = true;
             }
+            "--keep-alive" => {
+                keep_alive = true;
+            }
             other => return Err(format!("Unknown argument: {other}")),
         }
     }
@@ -85,11 +100,13 @@ fn parse_args() -> Result<CliArgs, String> {
         peer_id: peer_id.ok_or("Missing required --peer-id")?,
         subnet,
         bind,
+        advertise_addr,
         key_hex: key_hex.ok_or("Missing required --key-hex")?,
         shards_dir: shards_dir.ok_or("Missing required --shards-dir")?,
         shards,
         mix_jitter_ms,
         allow_public_relays,
+        keep_alive,
     })
 }
 
@@ -204,18 +221,30 @@ fn main() {
 
     let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let shard_json: Vec<String> = shard_ids_unique.iter().map(|s| s.to_string()).collect();
+    let advertised = cli
+        .advertise_addr
+        .as_deref()
+        .unwrap_or_else(|| node.addr());
     println!(
-        "{{\"event\":\"ready\",\"peer_id\":{},\"subnet\":{},\"addr\":\"{}\",\"shards\":[{}],\"loaded_bytes\":{},\"load_ms\":{:.2}}}",
+        "{{\"event\":\"ready\",\"peer_id\":{},\"subnet\":{},\"addr\":\"{}\",\"bind_addr\":\"{}\",\"shards\":[{}],\"loaded_bytes\":{},\"load_ms\":{:.2}}}",
         cli.peer_id,
         cli.subnet,
+        advertised,
         node.addr(),
         shard_json.join(","),
         total_bytes.load(Ordering::Relaxed),
         load_ms,
     );
+    let _ = std::io::stdout().flush();
 
-    // Block until parent closes stdin pipe or terminates process cleanly
-    let mut buf = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut buf);
+    if cli.keep_alive {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    } else {
+        // Block until parent closes stdin pipe or terminates process cleanly
+        let mut buf = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut buf);
+    }
     node.shutdown();
 }

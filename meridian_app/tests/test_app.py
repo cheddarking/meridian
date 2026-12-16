@@ -182,6 +182,7 @@ def test_mcp_jsonrpc_stdio_protocol(tmp_path: Path) -> None:
             "meridian_crawl_fresh",
             "meridian_manage_lenses",
             "meridian_synthesize",
+            "meridian_network_peers",
         }
 
         call_resp = handler.handle_request(

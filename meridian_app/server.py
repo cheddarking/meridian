@@ -87,6 +87,9 @@ class _MeridianHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
+        if path == "/api/peers":
+            self._send_json(HTTPStatus.OK, self.server.engine.export_peers_directory())
+            return
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     def do_POST(self) -> None:
@@ -166,13 +169,15 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                 topic = body.get("topic")
                 url = body.get("url")
                 feed_url = body.get("feed_url")
+                webindex_url = body.get("webindex_url")
                 has_topic = isinstance(topic, str) and bool(topic.strip())
                 has_url = isinstance(url, str) and bool(url.strip())
                 has_feed = isinstance(feed_url, str) and bool(feed_url.strip())
-                if not (has_topic or has_url or has_feed):
+                has_webindex = isinstance(webindex_url, str) and bool(webindex_url.strip())
+                if not (has_topic or has_url or has_feed or has_webindex):
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
-                        {"error": "Provide a non-empty topic, url, or feed_url"},
+                        {"error": "Provide a non-empty topic, url, feed_url, or webindex_url"},
                     )
                     return
                 raw_max = body.get("max_docs")
@@ -181,10 +186,38 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                     topic=topic.strip() if has_topic else None,
                     url=url.strip() if has_url else None,
                     feed_url=feed_url.strip() if has_feed else None,
+                    webindex_url=webindex_url.strip() if has_webindex else None,
                     max_docs=max_docs,
                 )
                 self._send_json(HTTPStatus.OK, summary)
                 return
+
+            if path == "/api/peers":
+                verify_ping = bool(body.get("verify_ping", True))
+                invite = body.get("invite")
+                bootstrap_url = body.get("bootstrap_url")
+                peer_obj = body.get("peer")
+                if isinstance(invite, str) and invite.strip():
+                    joined = self.server.engine.join_peer(invite.strip(), verify_ping=verify_ping)
+                    directory = self.server.engine.export_peers_directory()
+                    directory["joined"] = joined
+                    self._send_json(HTTPStatus.OK, directory)
+                    return
+                if isinstance(bootstrap_url, str) and bootstrap_url.strip():
+                    boot = self.server.engine.bootstrap_peers(
+                        bootstrap_url.strip(), verify_ping=verify_ping
+                    )
+                    directory = self.server.engine.export_peers_directory()
+                    directory["bootstrap"] = boot
+                    self._send_json(HTTPStatus.OK, directory)
+                    return
+                if isinstance(peer_obj, dict):
+                    joined = self.server.engine.join_peer(peer_obj, verify_ping=verify_ping)
+                    directory = self.server.engine.export_peers_directory()
+                    directory["joined"] = joined
+                    self._send_json(HTTPStatus.OK, directory)
+                    return
+                raise ValueError("Provide a non-empty `invite`, `bootstrap_url`, or `peer` object")
 
             if path == "/api/bookmarks":
                 domain = body.get("domain")
@@ -264,6 +297,21 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                     return
                 updated = self.server.engine.delete_lens(lens_id)
                 self._send_json(HTTPStatus.OK, {"lenses": updated})
+            except (ValueError, json.JSONDecodeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        if parsed.path == "/api/peers":
+            try:
+                qs = parse_qs(parsed.query)
+                raw_pid = qs.get("peer_id", [""])[0]
+                if not raw_pid:
+                    body = self._read_json_body()
+                    raw_pid = str(body.get("peer_id", "")).strip()
+                if not raw_pid or not raw_pid.lstrip("-").isdigit():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Valid `peer_id` required"})
+                    return
+                self.server.engine.remove_peer(int(raw_pid))
+                self._send_json(HTTPStatus.OK, self.server.engine.export_peers_directory())
             except (ValueError, json.JSONDecodeError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return

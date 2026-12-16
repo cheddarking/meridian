@@ -1,0 +1,12 @@
+.git/
+.venv/
+target/
+data/
+__pycache__/
+*.py[cod]
+*$py.class
+repomix-output.*
+*.tmp
+node_modules/
+.pytest_cache/
+.ruff_cache/

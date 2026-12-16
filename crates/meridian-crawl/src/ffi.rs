@@ -412,3 +412,36 @@ pub unsafe extern "C" fn meridian_crawl_verify_capsule(
     }))
     .unwrap_or(-1)
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn meridian_crawl_verify_public_capsule(
+    wire_ptr: *const u8,
+    wire_len: usize,
+    expected_domain_ptr: *const u8,
+    expected_domain_len: usize,
+    min_pow_bits: u8,
+    out_valid: *mut u8,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out_valid.is_null()
+            || wire_ptr.is_null()
+            || wire_len == 0
+            || expected_domain_ptr.is_null()
+            || expected_domain_len == 0
+        {
+            return -1;
+        }
+        *out_valid = 0;
+        let Ok(expected_domain) = read_lossy_arg(expected_domain_ptr, expected_domain_len) else {
+            return -1;
+        };
+        let wire = std::slice::from_raw_parts(wire_ptr, wire_len);
+        let valid = match WebIndexCapsule::deserialize(wire) {
+            Ok(cap) => cap.verify_public_origin(&expected_domain, min_pow_bits).is_ok(),
+            Err(_) => false,
+        };
+        *out_valid = if valid { 1 } else { 0 };
+        0
+    }))
+    .unwrap_or(-1)
+}

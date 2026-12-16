@@ -33,6 +33,12 @@ fn ct_eq32(a: &[u8; 32], b: &[u8; 32]) -> bool {
     diff == 0
 }
 
+pub fn normalize_capsule_domain(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    let stripped = lower.strip_prefix("www.").unwrap_or(&lower);
+    stripped.trim_end_matches('.').to_string()
+}
+
 pub fn compute_content_digest(domain: &str, canonical_url: &str, chunks: &[String]) -> [u8; 32] {
     let mut buf = Vec::with_capacity(64 + domain.len() + canonical_url.len() + chunks.len() * 64);
     buf.extend_from_slice(b"MWI1-DOC");
@@ -222,6 +228,45 @@ impl WebIndexCapsule {
         Ok(())
     }
 
+    /// Public origin verification for remote `/.well-known/webindex` capsules fetched over HTTPS.
+    ///
+    /// Enforces strict domain binding, non-empty chunks/signature, content-digest equality, and Hashcash PoW.
+    pub fn verify_public_origin(
+        &self,
+        expected_domain: &str,
+        min_pow_bits: u8,
+    ) -> Result<(), String> {
+        let cap_dom = normalize_capsule_domain(&self.domain);
+        let exp_dom = normalize_capsule_domain(expected_domain);
+        if cap_dom.is_empty() || exp_dom.is_empty() || cap_dom != exp_dom {
+            return Err(format!(
+                "Capsule domain mismatch: got '{cap_dom}', expected '{exp_dom}'"
+            ));
+        }
+        if self.passage_chunks.is_empty() {
+            return Err("Capsule must contain at least one passage chunk".into());
+        }
+        if ct_eq32(&self.signature, &[0u8; 32]) {
+            return Err("Capsule missing publisher signature".into());
+        }
+        let expected_digest =
+            compute_content_digest(&self.domain, &self.canonical_url, &self.passage_chunks);
+        if !ct_eq32(&self.content_digest, &expected_digest) {
+            return Err("Capsule content digest mismatch".into());
+        }
+        let req_bits = min_pow_bits.max(self.pow_bits);
+        if !verify_hashcash(
+            &self.domain,
+            &self.content_digest,
+            self.epoch,
+            self.pow_nonce,
+            req_bits,
+        ) {
+            return Err("Capsule Hashcash micro-PoW verification failed".into());
+        }
+        Ok(())
+    }
+
     pub fn serialize(&self) -> Result<Vec<u8>, String> {
         if self.domain.len() > u16::MAX as usize
             || self.canonical_url.len() > u16::MAX as usize
@@ -373,5 +418,28 @@ mod tests {
         // Wrong secret rejects publisher signature
         let wrong_secret = [0x99u8; 32];
         assert!(back.verify_integrity(14, &wrong_secret).is_err());
+    }
+
+    #[test]
+    fn public_origin_capsule_rejects_wrong_domain_and_tampering() {
+        let secret = [0x77u8; 32];
+        let (cap, _) = WebIndexCapsule::build_and_sign(
+            "www.Journal.Example".into(),
+            "https://journal.example/2026/study".into(),
+            2,
+            1_770_000_000,
+            vec!["Verified open-access experiment details.".into()],
+            10,
+            &secret,
+        )
+        .unwrap();
+
+        assert!(cap.verify_public_origin("journal.example", 10).is_ok());
+        assert!(cap.verify_public_origin("evil.example", 10).is_err());
+        assert!(cap.verify_public_origin("journal.example", 24).is_err());
+
+        let mut tampered = cap.clone();
+        tampered.passage_chunks[0].push_str(" altered");
+        assert!(tampered.verify_public_origin("journal.example", 10).is_err());
     }
 }

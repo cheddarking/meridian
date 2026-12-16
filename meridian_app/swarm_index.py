@@ -15,6 +15,14 @@ from typing import Any
 
 import numpy as np
 
+from meridian_app.peers import (
+    SWARM_DIRECTORY_FORMAT,
+    encode_peer_invite,
+    fetch_bootstrap_peers,
+    validate_peer_addr,
+    write_swarm_config,
+)
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _LIB_CANDIDATES = (
     _REPO_ROOT / "target" / "release" / "libmeridian_net.so",
@@ -476,29 +484,16 @@ class SwarmMeridianIndex:
 
         cfg = json.loads(self._swarm_path.read_text(encoding="utf-8"))
         self.replication_factor = int(cfg.get("replicas", 3))
+        self._mix_jitter_ms = int(cfg.get("mix_jitter_ms", 4))
         self._peers: list[SwarmPeer] = [
             SwarmPeer.from_dict(p) for p in (cfg.get("peers") or [])
         ]
         if not self._peers:
             raise ValueError(f"No swarm peers configured in {self._swarm_path}")
-        self._peer_by_id: dict[int, SwarmPeer] = {p.peer_id: p for p in self._peers}
-        self._peer_idx_by_id: dict[int, int] = {p.peer_id: idx for idx, p in enumerate(self._peers)}
-
-        # Compute full HRW preference per shard, filtered to peers configured to host that shard.
-        hrw_full = assign_shards_hrw(
-            self._peers,
-            self.num_shards,
-            replicas=len(self._peers),
-            min_pow_bits=0,
-        )
+        self._peer_by_id: dict[int, SwarmPeer] = {}
+        self._peer_idx_by_id: dict[int, int] = {}
         self._shard_replicas: dict[int, list[int]] = {}
-        for sid in range(self.num_shards):
-            actual_hosts = {p.peer_id for p in self._peers if sid in p.assigned_shards}
-            ordered = [pid for pid in hrw_full.get(sid, []) if pid in actual_hosts]
-            for pid in sorted(actual_hosts):
-                if pid not in ordered:
-                    ordered.append(pid)
-            self._shard_replicas[sid] = ordered
+        self._rebuild_routing_unlocked()
 
         self._rpc_timeout_ms = int(rpc_timeout_ms)
         self._rng = random.SystemRandom()
@@ -525,6 +520,164 @@ class SwarmMeridianIndex:
         self._pool = ThreadPoolExecutor(
             max_workers=max(4, min(16, (self.default_shard_probe + 2) * 2))
         )
+
+    def _rebuild_routing_unlocked(self) -> None:
+        self._peer_by_id = {p.peer_id: p for p in self._peers}
+        self._peer_idx_by_id = {p.peer_id: idx for idx, p in enumerate(self._peers)}
+        hrw_full = assign_shards_hrw(
+            self._peers,
+            self.num_shards,
+            replicas=len(self._peers),
+            min_pow_bits=0,
+        )
+        shard_replicas: dict[int, list[int]] = {}
+        for sid in range(self.num_shards):
+            actual_hosts = {p.peer_id for p in self._peers if sid in p.assigned_shards}
+            ordered = [pid for pid in hrw_full.get(sid, []) if pid in actual_hosts]
+            for pid in sorted(actual_hosts):
+                if pid not in ordered:
+                    ordered.append(pid)
+            shard_replicas[sid] = ordered
+        self._shard_replicas = shard_replicas
+
+    def _peer_entry_unlocked(self, peer: SwarmPeer, now: float) -> dict[str, Any]:
+        online = bool(
+            self._peer_online.get(peer.peer_id, True)
+            and self._unhealthy_until.get(peer.peer_id, 0.0) <= now
+        )
+        entry = peer.to_dict()
+        entry["online"] = online
+        entry["stats"] = dict(self._peer_stats.get(peer.peer_id, {}))
+        entry["invite"] = encode_peer_invite(peer)
+        return entry
+
+    def list_peers_info(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        with self._state_lock:
+            return [self._peer_entry_unlocked(p, now) for p in self._peers]
+
+    def export_public_directory(self) -> dict[str, Any]:
+        peers_info = self.list_peers_info()
+        return {
+            "format": SWARM_DIRECTORY_FORMAT,
+            "swarm_mode": True,
+            "num_shards": self.num_shards,
+            "replicas": self.replication_factor,
+            "onion_hops": min(2, max(0, len(peers_info) - 1)),
+            "peers": peers_info,
+        }
+
+    def add_peer(
+        self,
+        peer: SwarmPeer,
+        *,
+        verify_ping: bool = True,
+        persist: bool = True,
+        timeout_ms: int = 2000,
+    ) -> dict[str, Any]:
+        """Verify and dynamically admit a remote `meridian-node` peer into the live swarm."""
+        norm_addr = validate_peer_addr(peer.addr)
+        clean_peer = SwarmPeer(
+            peer_id=int(peer.peer_id),
+            subnet_prefix=int(peer.subnet_prefix),
+            pow_bits=int(peer.pow_bits),
+            addr=norm_addr,
+            key_bytes=bytes(peer.key_bytes),
+            assigned_shards=tuple(int(s) for s in peer.assigned_shards),
+        )
+        ping_stats: dict[str, Any] | None = None
+        if verify_ping:
+            ping_stats = onion_ping_rpc(clean_peer, timeout_ms=timeout_ms)
+            if ping_stats is None:
+                raise ValueError(
+                    f"Peer {clean_peer.peer_id} at {clean_peer.addr} failed encrypted MNET v1 handshake"
+                )
+
+        now = time.monotonic()
+        with self._state_lock:
+            idx = next(
+                (i for i, existing in enumerate(self._peers) if existing.peer_id == clean_peer.peer_id),
+                None,
+            )
+            if idx is not None:
+                self._peers[idx] = clean_peer
+            else:
+                self._peers.append(clean_peer)
+            self._rebuild_routing_unlocked()
+            self._peer_online[clean_peer.peer_id] = True
+            self._unhealthy_until.pop(clean_peer.peer_id, None)
+            if ping_stats is not None:
+                self._peer_stats[clean_peer.peer_id] = ping_stats
+            if persist:
+                write_swarm_config(
+                    self._swarm_path,
+                    self._peers,
+                    corpus_dir=self._dir,
+                    num_shards=self.num_shards,
+                    replicas=self.replication_factor,
+                    mix_jitter_ms=self._mix_jitter_ms,
+                )
+            return self._peer_entry_unlocked(clean_peer, now)
+
+    def remove_peer(self, peer_id: int, *, persist: bool = True) -> list[dict[str, Any]]:
+        """Remove a peer by ID while keeping at least one active peer in the swarm."""
+        target = int(peer_id)
+        now = time.monotonic()
+        with self._state_lock:
+            if target not in self._peer_by_id:
+                raise ValueError(f"Unknown swarm peer_id: {target}")
+            if len(self._peers) <= 1:
+                raise ValueError("Cannot remove the last remaining peer from swarm")
+            self._peers = [p for p in self._peers if p.peer_id != target]
+            self._peer_online.pop(target, None)
+            self._unhealthy_until.pop(target, None)
+            self._peer_stats.pop(target, None)
+            self._rebuild_routing_unlocked()
+            if persist:
+                write_swarm_config(
+                    self._swarm_path,
+                    self._peers,
+                    corpus_dir=self._dir,
+                    num_shards=self.num_shards,
+                    replicas=self.replication_factor,
+                    mix_jitter_ms=self._mix_jitter_ms,
+                )
+            return [self._peer_entry_unlocked(p, now) for p in self._peers]
+
+    def bootstrap_from_url(
+        self,
+        bootstrap_url: str,
+        *,
+        verify_ping: bool = True,
+    ) -> dict[str, Any]:
+        """Discover remote swarm peers from a bootstrap URL and admit reachable ones."""
+        remote_peers = fetch_bootstrap_peers(bootstrap_url)
+        admitted = 0
+        rejected = 0
+        for peer in remote_peers:
+            try:
+                self.add_peer(peer, verify_ping=verify_ping, persist=False)
+                admitted += 1
+            except ValueError:
+                rejected += 1
+        with self._state_lock:
+            if admitted > 0:
+                write_swarm_config(
+                    self._swarm_path,
+                    self._peers,
+                    corpus_dir=self._dir,
+                    num_shards=self.num_shards,
+                    replicas=self.replication_factor,
+                    mix_jitter_ms=self._mix_jitter_ms,
+                )
+            total_peers = len(self._peers)
+        return {
+            "bootstrap_url": bootstrap_url,
+            "discovered": len(remote_peers),
+            "admitted": admitted,
+            "rejected": rejected,
+            "total_peers": total_peers,
+        }
 
     def get_mdl(self, doc_id: int) -> float:
         if self._mdl_u8 is not None and 0 <= doc_id < len(self._mdl_u8):

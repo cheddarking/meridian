@@ -1,0 +1,117 @@
+services:
+  meridian-node-1:
+    build: .
+    container_name: meridian-node-1
+    command:
+      - meridian-node
+      - --peer-id
+      - "1001"
+      - --subnet
+      - "101"
+      - --bind
+      - 0.0.0.0:9101
+      - --advertise-addr
+      - meridian-node-1:9101
+      - --key-hex
+      - 1111111111111111111111111111111111111111111111111111111111111111
+      - --shards-dir
+      - /app/data/seed_10m/shards
+      - --shards
+      - 0,1,2,3,4,5,6,7
+      - --allow-public-relays
+      - --keep-alive
+    volumes:
+      - ./data:/app/data:ro
+    ports:
+      - "9101:9101"
+
+  meridian-node-2:
+    build: .
+    container_name: meridian-node-2
+    command:
+      - meridian-node
+      - --peer-id
+      - "1002"
+      - --subnet
+      - "102"
+      - --bind
+      - 0.0.0.0:9102
+      - --advertise-addr
+      - meridian-node-2:9102
+      - --key-hex
+      - 2222222222222222222222222222222222222222222222222222222222222222
+      - --shards-dir
+      - /app/data/seed_10m/shards
+      - --shards
+      - 4,5,6,7,8,9,10,11
+      - --allow-public-relays
+      - --keep-alive
+    volumes:
+      - ./data:/app/data:ro
+    ports:
+      - "9102:9102"
+
+  meridian-node-3:
+    build: .
+    container_name: meridian-node-3
+    command:
+      - meridian-node
+      - --peer-id
+      - "1003"
+      - --subnet
+      - "103"
+      - --bind
+      - 0.0.0.0:9103
+      - --advertise-addr
+      - meridian-node-3:9103
+      - --key-hex
+      - 3333333333333333333333333333333333333333333333333333333333333333
+      - --shards-dir
+      - /app/data/seed_10m/shards
+      - --shards
+      - 8,9,10,11,12,13,14,15
+      - --allow-public-relays
+      - --keep-alive
+    volumes:
+      - ./data:/app/data:ro
+    ports:
+      - "9103:9103"
+
+  meridian-web:
+    build: .
+    container_name: meridian-web
+    depends_on:
+      - meridian-node-1
+      - meridian-node-2
+      - meridian-node-3
+    environment:
+      - MERIDIAN_SYNTH_MODE=extractive
+    entrypoint:
+      - python3
+      - -c
+      - |
+        import pathlib, time
+        from meridian_app.peers import write_swarm_config
+        from meridian_app.swarm_index import SwarmPeer, onion_ping_rpc
+        from meridian_app.cli import main
+        peers = [
+            SwarmPeer(1001, 101, 18, "meridian-node-1:9101", bytes.fromhex("11"*32), tuple(range(0, 8))),
+            SwarmPeer(1002, 102, 18, "meridian-node-2:9102", bytes.fromhex("22"*32), tuple(range(4, 12))),
+            SwarmPeer(1003, 103, 18, "meridian-node-3:9103", bytes.fromhex("33"*32), tuple(range(8, 16))),
+        ]
+        for _ in range(30):
+            if all(onion_ping_rpc(p, timeout_ms=500) is not None for p in peers):
+                break
+            time.sleep(0.5)
+        cfg = write_swarm_config(
+            pathlib.Path("/tmp/docker_swarm_peers.json"),
+            peers,
+            corpus_dir="/app/data/seed_10m",
+            num_shards=16,
+            replicas=2,
+        )
+        raise SystemExit(main(["start", "--corpus", "/app/data/seed_10m", "--swarm", str(cfg), "--host", "0.0.0.0", "--port", "8787", "--no-warmup"]))
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "8787:8787"

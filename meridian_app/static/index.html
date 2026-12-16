@@ -448,6 +448,33 @@
       min-height: 18px;
     }
 
+    .peer-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+
+    .peer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: #faf9f6;
+      font-size: 0.81rem;
+    }
+
+    .peer-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
     .ai-card {
       display: none;
       background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 42%);
@@ -826,6 +853,24 @@
         <div class="lens-feedback" id="lensFeedback"></div>
       </div>
 
+      <div class="lens-drawer" id="networkDrawer">
+        <strong>P2P Swarm Peers &amp; Native Publishers (/.well-known/webindex)</strong>
+        <div class="lens-drawer-grid">
+          <div class="lens-panel">
+            <span>Connected Swarm Peers</span>
+            <div class="peer-list" id="peersList"></div>
+            <input type="text" id="peerJoinInput" class="lens-input" placeholder="Paste meridian://peer/... invite or http://peer-ip:8787" />
+            <button type="button" id="peerJoinBtn" class="lens-action-btn">Join Remote Peer / Network</button>
+          </div>
+          <div class="lens-panel">
+            <span>Ingest Verified Site Capsule (/.well-known/webindex)</span>
+            <input type="text" id="webindexInput" class="lens-input" placeholder="Domain or URL (e.g. example.org or https://site/.well-known/webindex)" />
+            <button type="button" id="webindexBtn" class="lens-action-btn">Verify &amp; Ingest Capsule</button>
+          </div>
+        </div>
+        <div class="lens-feedback" id="networkFeedback"></div>
+      </div>
+
       <div class="trusted-bar" id="trustedBar"></div>
     </section>
 
@@ -882,6 +927,13 @@
     const importLensText = document.getElementById("importLensText");
     const importLensBtn = document.getElementById("importLensBtn");
     const lensFeedback = document.getElementById("lensFeedback");
+    const networkDrawer = document.getElementById("networkDrawer");
+    const peersList = document.getElementById("peersList");
+    const peerJoinInput = document.getElementById("peerJoinInput");
+    const peerJoinBtn = document.getElementById("peerJoinBtn");
+    const webindexInput = document.getElementById("webindexInput");
+    const webindexBtn = document.getElementById("webindexBtn");
+    const networkFeedback = document.getElementById("networkFeedback");
     const trustedBar = document.getElementById("trustedBar");
     const metaBar = document.getElementById("metaBar");
     const aiAnswerCard = document.getElementById("aiAnswerCard");
@@ -982,6 +1034,85 @@
           : "+ Import / Export Lens";
       });
       lensesBar.appendChild(manageBtn);
+
+      const netBtn = document.createElement("button");
+      netBtn.type = "button";
+      netBtn.className = "lens-manage-btn";
+      netBtn.textContent = networkDrawer.classList.contains("visible")
+        ? "Hide Network Tools"
+        : "🌐 Network & Publishers";
+      netBtn.addEventListener("click", () => {
+        networkDrawer.classList.toggle("visible");
+        const isOpen = networkDrawer.classList.contains("visible");
+        netBtn.textContent = isOpen ? "Hide Network Tools" : "🌐 Network & Publishers";
+        if (isOpen) {
+          refreshPeers();
+        }
+      });
+      lensesBar.appendChild(netBtn);
+    }
+
+    function renderPeersDirectory(dirData) {
+      peersList.replaceChildren();
+      if (!dirData || !dirData.swarm_mode) {
+        const msg = document.createElement("span");
+        msg.textContent = "Running in single-computer local mode (start a swarm to connect remote peers).";
+        peersList.appendChild(msg);
+        return;
+      }
+      const peers = dirData.peers || [];
+      if (peers.length === 0) {
+        const msg = document.createElement("span");
+        msg.textContent = "No swarm peers connected yet.";
+        peersList.appendChild(msg);
+        return;
+      }
+      for (const peer of peers) {
+        const row = document.createElement("div");
+        row.className = "peer-row";
+
+        const meta = document.createElement("div");
+        meta.className = "peer-meta";
+        const dot = document.createElement("span");
+        dot.className = peer.online ? "status-dot" : "status-dot error";
+        meta.appendChild(dot);
+
+        const info = document.createElement("span");
+        const slices = (peer.assigned_shards || []).length;
+        info.textContent =
+          "Peer " + peer.peer_id + " · " + peer.addr + " · " + slices + " slices";
+        meta.appendChild(info);
+        row.appendChild(meta);
+
+        if (peer.invite) {
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "lens-action-btn secondary";
+          copyBtn.textContent = "Copy Invite";
+          copyBtn.addEventListener("click", async () => {
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(peer.invite);
+                networkFeedback.textContent = "Copied invite link for peer " + peer.peer_id + ".";
+                return;
+              }
+            } catch (_) {}
+            peerJoinInput.value = peer.invite;
+            networkFeedback.textContent = "Invite placed in box below for peer " + peer.peer_id + ".";
+          });
+          row.appendChild(copyBtn);
+        }
+        peersList.appendChild(row);
+      }
+    }
+
+    async function refreshPeers() {
+      try {
+        const resp = await fetch("/api/peers");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        renderPeersDirectory(data);
+      } catch (_) {}
     }
 
     async function refreshLenses() {
@@ -1675,7 +1806,91 @@
       }
     });
 
+    peerJoinBtn.addEventListener("click", async () => {
+      const raw = peerJoinInput.value.trim();
+      if (!raw) {
+        networkFeedback.textContent = "Paste a meridian://peer/... invite or http:// bootstrap URL first.";
+        return;
+      }
+      peerJoinBtn.disabled = true;
+      networkFeedback.textContent = "Verifying peer via encrypted MNET handshake...";
+      try {
+        const body = raw.startsWith("meridian://peer/")
+          ? { invite: raw }
+          : { bootstrap_url: raw };
+        const resp = await fetch("/api/peers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          networkFeedback.textContent = data.error || "Could not connect to peer.";
+          return;
+        }
+        peerJoinInput.value = "";
+        renderPeersDirectory(data);
+        if (data.bootstrap) {
+          networkFeedback.textContent =
+            "Connected " +
+            Number(data.bootstrap.admitted || 0) +
+            " verified peers (" +
+            Number(data.bootstrap.total_peers || 0) +
+            " total).";
+        } else if (data.joined) {
+          networkFeedback.textContent =
+            "Verified & joined Peer " + data.joined.peer_id + " (" + data.joined.addr + ").";
+        }
+        refreshStatus();
+      } catch (_) {
+        networkFeedback.textContent = "Network request failed while joining peer.";
+      } finally {
+        peerJoinBtn.disabled = false;
+      }
+    });
+
+    webindexBtn.addEventListener("click", async () => {
+      const target = webindexInput.value.trim();
+      if (!target) {
+        networkFeedback.textContent = "Enter a site domain or /.well-known/webindex URL.";
+        return;
+      }
+      webindexBtn.disabled = true;
+      networkFeedback.textContent = "Fetching & verifying Rust MWI1 signature + PoW...";
+      try {
+        const resp = await fetch("/api/crawl", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ webindex_url: target, max_docs: 15 }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          networkFeedback.textContent = data.error || "Could not ingest site capsule.";
+          return;
+        }
+        const ingested = Number(data.ingested || 0);
+        networkFeedback.textContent =
+          "Verified & ingested " +
+          ingested +
+          " page" +
+          (ingested === 1 ? "" : "s") +
+          " (" +
+          Number(data.total_hot_deltas || 0).toLocaleString() +
+          " total live updates).";
+        refreshStatus();
+        if (ingested > 0 && queryInput.value.trim()) {
+          preferRecentToggle.checked = true;
+          runSearch(queryInput.value.trim(), 1);
+        }
+      } catch (_) {
+        networkFeedback.textContent = "Failed fetching /.well-known/webindex.";
+      } finally {
+        webindexBtn.disabled = false;
+      }
+    });
+
     refreshLenses();
+    refreshPeers();
     refreshStatus();
   </script>
 </body>
