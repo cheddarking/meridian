@@ -23,6 +23,7 @@ Issues = "https://github.com/cheddarking/meridian/issues"
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
+    "pyyaml>=6.0",
 ]
 scale = [
     "pyarrow>=17.0",

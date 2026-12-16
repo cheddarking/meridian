@@ -40,23 +40,26 @@ cargo build --release --workspace
 
 echo "==> Installing Python environment & 'meridian' command..."
 if [ -d ".venv" ]; then
-  uv pip install --no-deps --no-build-isolation -e .
+  if [ -x ".venv/bin/python" ] && .venv/bin/python -c "import setuptools" >/dev/null 2>&1; then
+    uv pip install --no-deps --no-build-isolation -e .
+  else
+    uv pip install --no-deps -e .
+  fi
 else
   uv sync --python 3.12 --extra dev --extra scale
-  uv pip install --no-deps --no-build-isolation -e .
 fi
 
 if [ "$WITH_DEMO" -eq 1 ]; then
   echo "==> Building starter demo index (data/demo)..."
   if [ "$OFFLINE_DEMO" -eq 1 ]; then
-    uv run meridian init --demo --offline
+    uv run --no-sync meridian init --demo --offline
   else
-    uv run meridian init --demo
+    uv run --no-sync meridian init --demo
   fi
 fi
 
 echo "==> Verifying installation..."
-uv run meridian doctor
+uv run --no-sync meridian doctor
 
 cat <<'EOF'
 

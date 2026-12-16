@@ -430,6 +430,7 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "pytest" },
+    { name = "pyyaml" },
     { name = "ruff" },
 ]
 scale = [
@@ -444,6 +445,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0" },
     { name = "pyarrow", marker = "extra == 'scale'", specifier = ">=17.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
+    { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "sentence-transformers", marker = "extra == 'scale'", specifier = ">=3.0" },
 ]

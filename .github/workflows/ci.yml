@@ -34,20 +34,18 @@ jobs:
         run: ./target/release/meridian-eval --json
 
       - name: Set up Python 3.12 environment
-        run: |
-          uv sync --python 3.12 --extra dev
-          uv pip install --no-deps --no-build-isolation -e .
+        run: uv sync --python 3.12 --extra dev
 
       - name: Run Ruff lint
-        run: uv run ruff check oracle1 oracle2 oracle3 meridian_app scripts
+        run: uv run --no-sync ruff check oracle1 oracle2 oracle3 meridian_app scripts
 
       - name: Run full Pytest suite
-        run: uv run pytest -v
+        run: uv run --no-sync pytest -v
 
       - name: Smoke-test fresh-clone AI-agent onboarding
         run: |
-          uv run meridian init --demo --offline --json
-          uv run meridian doctor --json
-          uv run meridian search "how do black holes form" --corpus data/demo --no-verify-links --summarize
-          uv run meridian setup-agent --client claude-code --json
-          uv run meridian setup-agent --client codex --json
+          uv run --no-sync meridian init --demo --offline --json
+          uv run --no-sync meridian doctor --json
+          uv run --no-sync meridian search "how do black holes form" --corpus data/demo --no-verify-links --summarize
+          uv run --no-sync meridian setup-agent --client claude-code --json
+          uv run --no-sync meridian setup-agent --client codex --json
