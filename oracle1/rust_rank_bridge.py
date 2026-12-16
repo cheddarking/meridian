@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -10,10 +11,20 @@ import numpy as np
 
 from oracle1.reranker import EpistemicReranker, RerankCandidate, RerankerConfig
 
+
+def _cdylib_filename(crate_name: str) -> str:
+    plat = sys.platform.lower()
+    if plat.startswith("darwin"):
+        return f"lib{crate_name}.dylib"
+    if plat.startswith("win") or plat.startswith("cygwin"):
+        return f"{crate_name}.dll"
+    return f"lib{crate_name}.so"
+
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _LIB_CANDIDATES = (
-    _REPO_ROOT / "target" / "release" / "libmeridian_rank.so",
-    _REPO_ROOT / "target" / "debug" / "libmeridian_rank.so",
+    _REPO_ROOT / "target" / "release" / _cdylib_filename("meridian_rank"),
+    _REPO_ROOT / "target" / "debug" / _cdylib_filename("meridian_rank"),
 )
 
 

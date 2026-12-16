@@ -15,7 +15,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from meridian_app.agent_setup import (
+    SUPPORTED_AGENT_CLIENTS,
+    apply_agent_config,
+    build_agent_config,
+)
+from meridian_app.demo_corpus import build_demo_corpus
 from meridian_app.engine import MeridianSearchEngine, default_corpus_dir
+from meridian_app.native import cdylib_filename, find_rust_binary, find_rust_cdylib
 from meridian_app.peers import (
     encode_peer_invite,
     fetch_bootstrap_peers,
@@ -34,14 +41,6 @@ def _ensure_repo_on_path() -> None:
         sys.path.insert(0, root_str)
 
 
-def _find_rust_artifact(name: str) -> Path | None:
-    for profile in ("release", "debug"):
-        cand = _REPO_ROOT / "target" / profile / name
-        if cand.is_file():
-            return cand
-    return None
-
-
 def _hf_cache_dir() -> Path:
     hf_home = os.environ.get("HF_HOME", "").strip()
     if hf_home:
@@ -50,17 +49,21 @@ def _hf_cache_dir() -> Path:
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
-    libs = {}
-    for lib_name in (
-        "libmeridian_compress.so",
-        "libmeridian_net.so",
-        "libmeridian_crawl.so",
-        "libmeridian_rank.so",
-        "meridian-node",
-        "meridian-eval",
+    libs: dict[str, str | None] = {}
+    cdylib_keys: list[str] = []
+    for crate_name in (
+        "meridian_compress",
+        "meridian_net",
+        "meridian_crawl",
+        "meridian_rank",
     ):
-        found = _find_rust_artifact(lib_name)
-        libs[lib_name] = str(found) if found is not None else None
+        key = cdylib_filename(crate_name)
+        cdylib_keys.append(key)
+        found = find_rust_cdylib(_REPO_ROOT, crate_name)
+        libs[key] = str(found) if found is not None else None
+    for bin_name in ("meridian-node", "meridian-eval"):
+        found = find_rust_binary(_REPO_ROOT, bin_name)
+        libs[bin_name] = str(found) if found is not None else None
 
     gpu_info: dict[str, Any] = {"cuda_available": False}
     try:
@@ -88,6 +91,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         cached_models[model_id] = (hub_dir / slug).is_dir()
 
     cdir = default_corpus_dir()
+    corpus_exists = (cdir / "docs.sqlite").is_file() or (cdir / "corpus.jsonl").is_file()
     atlas_info: dict[str, Any] = {}
     atlas_path = cdir / "atlas.json"
     if atlas_path.is_file():
@@ -101,9 +105,15 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         except (OSError, ValueError):
             pass
 
-    rust_ok = all(libs[k] is not None for k in libs if k.endswith(".so")) and (
-        libs["meridian-node"] is not None
-    )
+    rust_ok = all(libs[k] is not None for k in cdylib_keys) and (libs["meridian-node"] is not None)
+    next_steps: list[str] = []
+    if not rust_ok:
+        next_steps.append("Build Rust engines: cargo build --release --workspace")
+    if not corpus_exists:
+        next_steps.append("Create starter index: uv run meridian init --demo")
+    if rust_ok and corpus_exists:
+        next_steps.append("Launch UI: uv run meridian start --port 8787")
+
     report = {
         "ok": rust_ok,
         "python": platform.python_version(),
@@ -112,8 +122,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "gpu": gpu_info,
         "cached_models": cached_models,
         "default_corpus": str(cdir),
-        "corpus_exists": cdir.is_dir(),
+        "corpus_exists": corpus_exists,
         "atlas": atlas_info,
+        "next_steps": next_steps,
     }
 
     if args.json:
@@ -147,6 +158,18 @@ def _cmd_start(args: argparse.Namespace) -> int:
 
     swarm_path: Path | None = args.swarm
     corpus_dir = args.corpus if args.corpus is not None else default_corpus_dir()
+    if not args.bootstrap:
+        has_index = (Path(corpus_dir) / "docs.sqlite").is_file() or (
+            Path(corpus_dir) / "corpus.jsonl"
+        ).is_file()
+        if not has_index:
+            print(
+                f"No Meridian search index found at {corpus_dir}.\n"
+                "Quick fix — build a starter search index in seconds:\n"
+                "  uv run meridian init --demo",
+                file=sys.stderr,
+            )
+            return 1
     if args.bootstrap and swarm_path is None:
         raw_peers = fetch_bootstrap_peers(args.bootstrap)
         verified: list[SwarmPeer] = []
@@ -182,7 +205,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
 
 
 def _cmd_node(args: argparse.Namespace) -> int:
-    node_bin = _find_rust_artifact("meridian-node")
+    node_bin = find_rust_binary(_REPO_ROOT, "meridian-node")
     if node_bin is None:
         raise FileNotFoundError(
             "Compiled `meridian-node` binary not found. Run `cargo build --release --workspace`."
@@ -347,6 +370,54 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    if not args.demo:
+        print(
+            "Pass `--demo` to build a starter index (`uv run meridian init --demo`).\n"
+            "For full 1M/10M seed builds, see README.md.",
+            file=sys.stderr,
+        )
+        return 1
+    out_dir = args.output if args.output is not None else Path("data/demo")
+    summary = build_demo_corpus(
+        out_dir,
+        offline=bool(args.offline),
+        num_shards=max(1, int(args.num_shards)),
+    )
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            f"Meridian starter index ready at {summary['output_dir']} "
+            f"({summary['num_docs']} pages, {summary['num_shards']} slices, "
+            f"{summary['bytes_per_page']} B/page, model={summary['embed_model']})"
+        )
+        print("Next:\n  uv run meridian start --port 8787")
+    return 0
+
+
+def _cmd_setup_agent(args: argparse.Namespace) -> int:
+    plan = build_agent_config(
+        args.client,
+        repo_root=_REPO_ROOT,
+        corpus_dir=args.corpus,
+        swarm_path=args.swarm,
+        config_path=args.config_path,
+    )
+    if args.apply:
+        plan = apply_agent_config(plan, config_path=args.config_path)
+
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    else:
+        action = "Applied" if plan["applied"] else "Generated"
+        print(f"{action} Meridian MCP config for {plan['client']} ({plan['config_path']}):\n")
+        print(plan["config_snippet"])
+        print(f"\nCLI shortcut:\n  {plan['cli_install_command']}")
+        print(f"\nSmoke verify:\n  {plan['verify_command']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="meridian",
@@ -356,6 +427,33 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_doc = sub.add_parser("doctor", help="Check Python, Rust libraries, GPU, models, and corpus.")
     p_doc.add_argument("--json", action="store_true", help="Output diagnostic summary as JSON.")
+
+    p_init = sub.add_parser("init", help="Initialize a ready-to-search local Meridian starter index.")
+    p_init.add_argument("--demo", action="store_true", help="Build the curated starter atlas (`data/demo`).")
+    p_init.add_argument("--output", type=Path, default=None, help="Output directory (default: data/demo).")
+    p_init.add_argument(
+        "--offline",
+        action="store_true",
+        help="Use deterministic 256-d offline hash embeddings (`hash-demo-v1`) with zero downloads.",
+    )
+    p_init.add_argument("--num-shards", type=int, default=2)
+    p_init.add_argument("--json", action="store_true", help="Output index summary as JSON.")
+
+    p_agent = sub.add_parser(
+        "setup-agent",
+        help="Generate or write MCP config for Claude Code, Codex, Cursor, or Claude Desktop.",
+    )
+    p_agent.add_argument(
+        "--client",
+        type=str,
+        choices=SUPPORTED_AGENT_CLIENTS,
+        default="generic",
+    )
+    p_agent.add_argument("--corpus", type=Path, default=None)
+    p_agent.add_argument("--swarm", type=Path, default=None)
+    p_agent.add_argument("--config-path", type=Path, default=None)
+    p_agent.add_argument("--apply", action="store_true", help="Write/merge directly into target config file.")
+    p_agent.add_argument("--json", action="store_true", help="Output setup metadata as JSON.")
 
     p_start = sub.add_parser("start", help="Launch the local Meridian web search UI server.")
     p_start.add_argument("--corpus", type=Path, default=None)
@@ -435,6 +533,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "doctor":
         return _cmd_doctor(args)
+    if args.command == "init":
+        return _cmd_init(args)
+    if args.command == "setup-agent":
+        return _cmd_setup_agent(args)
     if args.command == "start":
         return _cmd_start(args)
     if args.command == "swarm":

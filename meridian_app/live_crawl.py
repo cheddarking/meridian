@@ -26,13 +26,11 @@ from typing import Any
 import numpy as np
 
 from meridian_app.link_health import _SafeRedirectHandler, is_public_http_url
+from meridian_app.native import rust_cdylib_candidates
 from oracle1.rust_rank_bridge import detect_prompt_injection_rust
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_CRAWL_LIB_CANDIDATES = (
-    _REPO_ROOT / "target" / "release" / "libmeridian_crawl.so",
-    _REPO_ROOT / "target" / "debug" / "libmeridian_crawl.so",
-)
+_CRAWL_LIB_CANDIDATES = rust_cdylib_candidates(_REPO_ROOT, "meridian_crawl")
 
 HOT_DELTA_DOC_ID_BASE = 100_000_000
 _CRAWL_USER_AGENT = "MeridianBot/0.2 (+https://meridian.local/bot)"

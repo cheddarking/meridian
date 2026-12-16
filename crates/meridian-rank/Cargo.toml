@@ -2,6 +2,8 @@
 name = "meridian-rank"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/cheddarking/meridian"
 description = "Production Rust composable Local PPR Trust Lenses, Track A/B fusion, prompt-injection & multi-span guardrails, and Engine 3 epistemic fusion kernel"
 
 [lib]

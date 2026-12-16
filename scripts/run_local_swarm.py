@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from meridian_app.engine import MeridianSearchEngine
+from meridian_app.native import find_rust_binary
 from meridian_app.server import create_server
 from meridian_app.swarm_index import SwarmPeer, assign_shards_hrw
 
@@ -30,12 +31,9 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _find_node_binary() -> Path:
-    for cand in (
-        _REPO_ROOT / "target" / "release" / "meridian-node",
-        _REPO_ROOT / "target" / "debug" / "meridian-node",
-    ):
-        if cand.is_file():
-            return cand
+    found = find_rust_binary(_REPO_ROOT, "meridian-node")
+    if found is not None:
+        return found
     raise FileNotFoundError(
         "Compiled `meridian-node` binary not found. "
         "Run `cargo build --release --workspace` from repo root."

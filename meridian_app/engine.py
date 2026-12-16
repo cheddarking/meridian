@@ -17,6 +17,11 @@ from urllib.parse import unquote, urlparse
 
 import numpy as np
 
+from meridian_app.demo_corpus import (
+    OFFLINE_DEMO_EMBED_MODEL,
+    hash_embed_text,
+    lexical_relevance_scores,
+)
 from meridian_app.freshness import extract_published_year, freshness_adjustment
 from meridian_app.link_health import LinkHealthCache
 from meridian_app.live_crawl import (
@@ -84,14 +89,15 @@ _REFERENCE_DOMAINS: frozenset[str] = frozenset(
 
 
 def default_corpus_dir() -> Path:
-    """Prefer the 10M sharded seed when ready, then 1M clean seed, then 50k fallback."""
-    seed_10m = Path("data/seed_10m")
-    if (seed_10m / "atlas.json").is_file() and (seed_10m / "docs.sqlite").is_file():
-        return seed_10m
-    seed_1m = Path("data/seed_1m")
-    if (seed_1m / "docs.sqlite").is_file():
-        return seed_1m
-    return Path("data/real_50k")
+    """Prefer the 10M sharded seed, then 1M seed, then 50k bench, then starter demo index."""
+    for rel in ("data/seed_10m", "data/seed_1m", "data/real_50k", "data/demo"):
+        cand = Path(rel)
+        if rel == "data/seed_10m":
+            if (cand / "atlas.json").is_file() and (cand / "docs.sqlite").is_file():
+                return cand
+        elif (cand / "docs.sqlite").is_file() or (cand / "corpus.jsonl").is_file():
+            return cand
+    return Path("data/demo")
 
 
 def _sanitize_http_url(url: str) -> str:
@@ -418,6 +424,22 @@ class MeridianSearchEngine:
             )
             doc_store = _SqliteDocStore(db_path)
             hot_store = HotDeltaStore(cdir / "hot_deltas.sqlite")
+            offline_embedder: Callable[[str], np.ndarray] | None = None
+            offline_reranker: RustEpistemicReranker | None = None
+            if embed_model == OFFLINE_DEMO_EMBED_MODEL:
+                def _offline_embed(text: str) -> np.ndarray:
+                    return hash_embed_text(text, dim=256)
+
+                def _offline_detector(texts: list[str]) -> np.ndarray:
+                    return np.full(len(texts), 0.85, dtype=np.float32)
+
+                offline_embedder = _offline_embed
+                offline_reranker = RustEpistemicReranker(
+                    RerankerConfig(top_n=48),
+                    relevance_scorer=lexical_relevance_scores,
+                    primary_detector=_offline_detector,
+                    robust_detector=_offline_detector,
+                )
             if (cdir / "atlas.json").is_file() and (cdir / "atlas_centroids.f32.npy").is_file():
                 idx: ShardedMeridianIndex | SwarmMeridianIndex
                 if swarm_config is not None:
@@ -434,6 +456,8 @@ class MeridianSearchEngine:
                     corpus_label=str(cdir),
                     bookmarks_path=bm_path,
                     link_cache_path=lk_path,
+                    query_embedder=offline_embedder,
+                    reranker=offline_reranker,
                     hot_delta_store=hot_store,
                     corpus_dir=cdir,
                     lenses_path=ln_path,
@@ -455,10 +479,19 @@ class MeridianSearchEngine:
                 corpus_label=str(cdir),
                 bookmarks_path=bm_path,
                 link_cache_path=lk_path,
+                query_embedder=offline_embedder,
+                reranker=offline_reranker,
                 hot_delta_store=hot_store,
                 corpus_dir=cdir,
                 lenses_path=ln_path,
                 synthesizer=synthesizer,
+            )
+
+        if not (cdir / "corpus.jsonl").is_file():
+            raise FileNotFoundError(
+                f"No Meridian search index found at {cdir}. "
+                "Run `uv run meridian init --demo` to build a ready-to-search starter index in seconds, "
+                "or see README.md to build the 1M/10M corpus."
             )
 
         ds = load_external_benchmark(cdir)

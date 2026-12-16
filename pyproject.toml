@@ -7,10 +7,17 @@ name = "meridian"
 version = "0.1.0"
 description = "Meridian: Zero-gatekeeper MDL-compressed decentralized web search research and Stage-0 oracles"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "numpy>=2.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/cheddarking/meridian"
+Documentation = "https://cheddarking.github.io/meridian/"
+Repository = "https://github.com/cheddarking/meridian"
+Issues = "https://github.com/cheddarking/meridian/issues"
 
 [project.optional-dependencies]
 dev = [

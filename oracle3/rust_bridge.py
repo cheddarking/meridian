@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,20 @@ import numpy as np
 
 from oracle3.evaluate import verify_tla_specs_parity
 
+
+def _cdylib_filename(crate_name: str) -> str:
+    plat = sys.platform.lower()
+    if plat.startswith("darwin"):
+        return f"lib{crate_name}.dylib"
+    if plat.startswith("win") or plat.startswith("cygwin"):
+        return f"{crate_name}.dll"
+    return f"lib{crate_name}.so"
+
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _LIB_CANDIDATES = (
-    _REPO_ROOT / "target" / "release" / "libmeridian_crawl.so",
-    _REPO_ROOT / "target" / "debug" / "libmeridian_crawl.so",
+    _REPO_ROOT / "target" / "release" / _cdylib_filename("meridian_crawl"),
+    _REPO_ROOT / "target" / "debug" / _cdylib_filename("meridian_crawl"),
 )
 
 

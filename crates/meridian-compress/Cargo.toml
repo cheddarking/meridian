@@ -2,6 +2,8 @@
 name = "meridian-compress"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/cheddarking/meridian"
 description = "Production Rust Cell-Residual RaBitQ, Rare-Token Filter, and MDL Surprisal index engine"
 
 [lib]

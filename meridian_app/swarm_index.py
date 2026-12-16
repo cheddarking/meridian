@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from meridian_app.native import rust_cdylib_candidates
 from meridian_app.peers import (
     SWARM_DIRECTORY_FORMAT,
     encode_peer_invite,
@@ -24,10 +25,7 @@ from meridian_app.peers import (
 )
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_LIB_CANDIDATES = (
-    _REPO_ROOT / "target" / "release" / "libmeridian_net.so",
-    _REPO_ROOT / "target" / "debug" / "libmeridian_net.so",
-)
+_LIB_CANDIDATES = rust_cdylib_candidates(_REPO_ROOT, "meridian_net")
 
 _CELL_SALT_OUTER = 0x0A11CE01
 _CELL_SALT_INNER = 0x0BEEF001

@@ -1,8 +1,44 @@
 # Meridian
 
-**Zero-gatekeeper, Minimum-Description-Length (MDL) compressed peer-to-peer semantic web search accelerated by local AI.**
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/cheddarking/meridian/actions/workflows/ci.yml/badge.svg)](https://github.com/cheddarking/meridian/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-0f62fe.svg)](https://cheddarking.github.io/meridian/)
 
-Meridian is a research and engineering initiative to restore Tim Berners-Lee's original vision of an open, decentralized web without a central ranking monopoly or surveillance intermediary. Instead of trying to store petabytes of raw HTML or invert common words across a naive DHT, Meridian combines prior-relative neural compression (MDL-Web), dual-coordinate semantic sharding, verifiable publisher capsules and swarm crawling, and subjective on-device epistemic ranking.
+**Private, open-source peer-to-peer semantic web search in Rust + Python (~80 bytes per page).**
+
+Meridian compresses millions of web pages into tiny ~80-byte semantic records so your computer or a peer swarm can search the open web directly—without central gatekeepers, paid search APIs, or surveillance—while filtering AI SEO slop and wiring straight into coding agents like **Claude Code**, **Codex**, and **Cursor** over MCP.
+
+> **Install in 1 prompt with your AI agent (Claude Code, Codex, Cursor):**
+>
+> ```text
+> Clone https://github.com/cheddarking/meridian, follow AGENT_INSTALL.md to build the Rust engines and a starter search index, verify it with `meridian doctor --json`, and connect Meridian as my local MCP search tool.
+> ```
+>
+> Docs website: **[cheddarking.github.io/meridian](https://cheddarking.github.io/meridian/)** · Agent playbooks: [`AGENT_INSTALL.md`](AGENT_INSTALL.md) · [`skills/meridian/SKILL.md`](skills/meridian/SKILL.md) · [`llms.txt`](llms.txt)
+
+## 2-Minute Quickstart (Fresh Clone)
+
+Requires [Rust (`cargo`)](https://rustup.rs) and [`uv`](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/cheddarking/meridian.git
+cd meridian
+./scripts/install_meridian.sh --with-demo   # pass --offline-demo for offline sandboxes
+uv run meridian start --port 8787           # Open http://127.0.0.1:8787
+```
+
+Connect directly to your AI coding agent via MCP (`--apply` merges cleanly into existing configs):
+
+```bash
+uv run meridian setup-agent --client claude-code --apply
+uv run meridian setup-agent --client codex --apply
+uv run meridian setup-agent --client cursor --apply
+```
+
+## Alpha Status & What's Next (`v0.1.0-alpha`)
+
+- **Working today:** All 5 zero-dependency Rust crates (`80.523 B/page` verified across `10,000,000` real web + Wikipedia pages), 2-hop encrypted P2P onion search (`meridian-node`), `/.well-known/webindex` verified site publishing, composable Trust Lenses, private Local AI cited answers, Docker Compose 3-node swarms, and stdio MCP tools.
+- **Next milestones (`help wanted`):** Home-router NAT traversal (STUN/QUIC hole-punching — peers today connect locally, via Docker, LAN, Tailscale/WireGuard, or public IP/port forwarding) and a federated directory of public bootstrap seed peers. See [`docs/LAUNCH_PLAN.md`](docs/LAUNCH_PLAN.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Multi-Tier Compression Budget
 
@@ -107,14 +143,15 @@ uv run python scripts/search_demo.py "ovarian cancer research" --corpus data/see
 ## One-Command Install & Unified `meridian` CLI
 
 ```bash
-# Compile Rust release libraries, install the `meridian` entrypoint, and verify setup
-./scripts/install_meridian.sh
+# Compile Rust release libraries, install the `meridian` entrypoint, build starter demo index, and verify setup
+./scripts/install_meridian.sh --with-demo
 uv run meridian doctor
 
 # Launch browser UI, local 6-node encrypted swarm, search, or MCP from one command
 uv run meridian start --port 8787
 uv run meridian swarm --nodes 6 --replicas 3 --web-port 8787
 uv run meridian search "ovarian cancer research" --lens medical-evidence --prefer-recent --rerank --summarize
+uv run meridian setup-agent --client claude-code --apply
 ```
 
 ## Connecting Multiple Computers
@@ -145,14 +182,23 @@ docker compose up --build
 
 ```text
 meridian/
+├── .github/workflows/
+│   ├── ci.yml                                # Automated Ubuntu + macOS CI (Rust, Eval, Ruff, Pytest, CLI smoke)
+│   └── pages.yml                             # Automated deployment of site/ to GitHub Pages
 ├── .gitignore
-├── AGENTS.md                                 # Cross-agent contract (Antigravity, Pi, OpenCode, Codex)
+├── AGENT_INSTALL.md                          # Non-interactive playbook for AI coding agents (Claude Code, Codex, Cursor)
+├── AGENTS.md                                 # Cross-agent contributor contract (Antigravity, Pi, OpenCode, Codex)
 ├── CLAUDE.md                                 # @AGENTS.md shim for Claude Code
-├── Cargo.toml                                # Phase-B Rust workspace root
+├── CONTRIBUTING.md                           # Contributor workflow, Oracle #1–#3 rules & priority milestones
+├── Cargo.toml                                # Phase-B Rust workspace root (MIT)
 ├── Dockerfile                                # Multi-stage Rust + slim Python container image
+├── LICENSE                                   # MIT License
 ├── README.md
+├── SECURITY.md                               # Loopback defaults, admin endpoint safety & SSRF boundaries
 ├── docker-compose.yml                        # 3-node meridian-node + meridian-web P2P container stack
+├── llms.txt                                  # Machine-readable project map for LLM agents
 ├── pyproject.toml
+├── skills/meridian/SKILL.md                  # Portable Agent Skill for Meridian installation, MCP & P2P tools
 ├── crates/
 │   ├── meridian-compress/                    # Zero-dep Rust MRD1 v1/v2 encoder, L1-LUT RaBitQ search & C-ABI
 │   ├── meridian-net/                         # Zero-dep Rust HRW DHT, Hot-Delta MND1, 2-hop MNET onion, PPR & reciprocity
@@ -160,6 +206,8 @@ meridian/
 │   ├── meridian-rank/                        # Zero-dep Rust Composable Trust Lenses, Track A/B, guardrails & Engine 3 fusion
 │   └── meridian-eval/                        # Unified Rust CI gatekeeper & chaos regression runner across all crates
 ├── docs/
+│   ├── LAUNCH_DRAFTS.md                      # Humanized HN, Reddit, IndieWeb & newsletter launch copy
+│   ├── LAUNCH_PLAN.md                        # Open-source release, AI-agent onboarding & launch playbook
 │   ├── ledger/
 │   │   ├── README.md                         # Verified Ledger rules & schema (Cogentic pattern)
 │   │   └── verified_ledger.jsonl             # Append-only axioms, empirical baselines, dead ends
@@ -177,12 +225,15 @@ meridian/
 │   └── shinkaevolve_config.yaml              # ShinkaEvolve config targeting oracle1/
 ├── meridian_app/
 │   ├── __init__.py
-│   ├── cli.py                                # Unified `meridian` CLI (doctor, start, swarm, node, join, publish)
+│   ├── agent_setup.py                        # Deterministic MCP config generator & safe merger for AI agents
+│   ├── cli.py                                # Unified `meridian` CLI (doctor, init, setup-agent, start, swarm, node, publish)
+│   ├── demo_corpus.py                        # Instant offline/neural starter demo atlas builder (`meridian init --demo`)
 │   ├── engine.py                             # Thread-safe warm search engine + Grassroots bookmark store
 │   ├── freshness.py                          # Publication-year extraction & Prefer Recent ranking helper
 │   ├── link_health.py                        # SSRF-safe parallel HTTP live link verifier + disk cache
 │   ├── live_crawl.py                         # Polite web/research crawler + Rust MWI1 PoW + hot_deltas.sqlite
 │   ├── mcp_server.py                         # Zero-dependency JSON-RPC 2.0 stdio MCP tool server
+│   ├── native.py                             # Cross-platform .so / .dylib / .dll / .exe Rust resolver
 │   ├── peers.py                              # Shareable `meridian://peer/...` invites & bootstrap peer discovery
 │   ├── server.py                             # Local ThreadingHTTPServer serving UI & /api/* JSON endpoints
 │   ├── sharded_index.py                      # Tier-0B Semantic Atlas router + lazy multi-shard MRD2 builder/loader
@@ -197,6 +248,7 @@ meridian/
 │       ├── test_freshness_and_crawl.py       # Offline tests for publication freshness, Rust crawl FFI & delta RPC
 │       ├── test_lenses_and_synthesis.py      # Offline tests for Rust Trust Lenses & cited AI synthesis
 │       ├── test_packaging_and_webindex.py    # Offline & multi-node tests for CLI, peer joining & webindex MWI1
+│       ├── test_release_readiness.py         # Offline tests for cross-platform paths, demo atlas, setup-agent & docs
 │       ├── test_sharded.py                   # Offline tests for multi-slice atlas, lazy LRU cache & bootstrap
 │       └── test_swarm.py                     # Multi-process meridian-node P2P swarm & failover integration test
 ├── oracle1/
@@ -242,14 +294,19 @@ meridian/
 │   └── tests/
 │       ├── test_oracle3.py                   # BFS verification, broken counterexamples & Procrustes tests
 │       └── test_rust_bridge3.py              # Rust meridian-crawl BFS parity, Procrustes & gate tests
-└── scripts/
-    ├── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
-    ├── build_seed_corpus.py                  # Resumable 1M clean Wikipedia + FineWeb-Edu SQLite + MRD2 builder
-    ├── build_sharded_seed.py                 # Disk-safe 10M multi-slice Wikipedia + 2025 HTTPS Atlas builder
-    ├── crawl_fresh.py                        # Live polite web & scholarly crawler pushing MWI1 hot deltas
-    ├── install_meridian.sh                   # One-command Rust + Python installer & `meridian` CLI verification
-    ├── run_local_swarm.py                    # Launch N meridian-node P2P daemons + 2-hop encrypted browser UI
-    └── search_demo.py                        # Local CLI search powered by Rust engines (+ --lens, --summarize)
+├── scripts/
+│   ├── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
+│   ├── build_seed_corpus.py                  # Resumable 1M clean Wikipedia + FineWeb-Edu SQLite + MRD2 builder
+│   ├── build_sharded_seed.py                 # Disk-safe 10M multi-slice Wikipedia + 2025 HTTPS Atlas builder
+│   ├── crawl_fresh.py                        # Live polite web & scholarly crawler pushing MWI1 hot deltas
+│   ├── install_meridian.sh                   # One-command Rust + Python installer & `meridian` CLI verification
+│   ├── run_local_swarm.py                    # Launch N meridian-node P2P daemons + 2-hop encrypted browser UI
+│   └── search_demo.py                        # Local CLI search powered by Rust engines (+ --lens, --summarize)
+└── site/                                     # Static GitHub Pages documentation website (`cheddarking.github.io/meridian`)
+    ├── .nojekyll
+    ├── app.js
+    ├── index.html
+    └── styles.css
 ```
 
 - [Architecture & Protocol Research](docs/research/01-architecture-meridian.md)

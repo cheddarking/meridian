@@ -1,6 +1,8 @@
 # Meridian — Agent Operating Contract
 
-Meridian is a zero-gatekeeper, Minimum-Description-Length (MDL) compressed peer-to-peer semantic web search research and engineering project. Follow this contract in every session (Antigravity, Pi, Claude Code, Codex, OpenCode, or evolutionary/Harness² runs).
+> **Installing or configuring Meridian for a user?** Follow [`AGENT_INSTALL.md`](AGENT_INSTALL.md) (or [`skills/meridian/SKILL.md`](skills/meridian/SKILL.md)) instead — those provide the non-interactive setup, demo index build, and MCP configuration steps. The sections below govern **contributors modifying Meridian's core research or Rust/Python codebase**.
+
+Meridian is a zero-gatekeeper, Minimum-Description-Length (MDL) compressed peer-to-peer semantic web search research and engineering project. Follow this contract in every development session (Antigravity, Pi, Claude Code, Codex, OpenCode, or evolutionary/Harness² runs).
 
 ## 1. Mandatory Reading Order
 
@@ -40,6 +42,10 @@ All tests (`pytest`) and lint checks (`ruff`) must pass after any code edit, and
 
 ## 5. Environment & Repo Hygiene
 
-- Use `/home/elvis/.local/bin/npx --yes repomix@latest` on WSL/Linux when packing the repo (avoid bare `repomix` if it resolves to a Windows npm shim).
+- Use `npx --yes repomix@latest` on WSL/Linux (making sure it resolves to Linux Node/npm rather than a Windows npm shim) when packing the repo.
 - Keep `repomix-output.*`, `.venv/`, caches, and large data/model files ignored via `.gitignore`.
 - Leave unrelated local files in the workspace (such as `meridian.code-workspace` or user scratch notes) untracked and untouched unless explicitly asked.
+
+## 6. Response Style
+
+In chat, when talking to me, always explain things like I am a non-expert without being overly verbose

@@ -2,6 +2,8 @@
 name = "meridian-crawl"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/cheddarking/meridian"
 description = "Production Rust /.well-known/webindex capsules, Hashcash PoW, robots.txt compliance, skew-fenced k=3 crawl leases, 2/3 & zkTLS attestation, crash-safe double-buffered LSM, and 256-d Procrustes Vec2Vec bridge"
 
 [lib]

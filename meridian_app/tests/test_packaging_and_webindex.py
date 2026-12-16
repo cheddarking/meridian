@@ -18,6 +18,7 @@ from meridian_app.cli import main as cli_main
 from meridian_app.engine import MeridianSearchEngine
 from meridian_app.live_crawl import mint_and_verify_capsule_rust
 from meridian_app.mcp_server import McpProtocolHandler
+from meridian_app.native import find_rust_binary
 from meridian_app.peers import (
     decode_peer_invite,
     encode_peer_invite,
@@ -42,10 +43,9 @@ from scripts.build_seed_corpus import apply_authority_tiers, init_sqlite_db
 
 def _find_node_bin() -> Path:
     repo = Path(__file__).resolve().parent.parent.parent
-    for prof in ("release", "debug"):
-        p = repo / "target" / prof / "meridian-node"
-        if p.is_file():
-            return p
+    found = find_rust_binary(repo, "meridian-node")
+    if found is not None:
+        return found
     raise FileNotFoundError("Compiled meridian-node binary missing")
 
 

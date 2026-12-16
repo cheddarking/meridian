@@ -9,6 +9,7 @@ logic inside compiled Rust (`libmeridian_net.so`).
 from __future__ import annotations
 
 import ctypes
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +22,16 @@ from oracle2.network import (
 )
 from oracle2.protocol import ObliviousRoutePlan, ProtocolParams
 
+
+def _cdylib_filename(crate_name: str) -> str:
+    plat = sys.platform.lower()
+    if plat.startswith("darwin"):
+        return f"lib{crate_name}.dylib"
+    if plat.startswith("win") or plat.startswith("cygwin"):
+        return f"{crate_name}.dll"
+    return f"lib{crate_name}.so"
+
+
 _CELL_SALT_OUTER = 0x0A11CE01
 _CELL_SALT_INNER = 0x0BEEF001
 _CRAWL_SALT_OUTER = 0x0C4A0101
@@ -28,8 +39,8 @@ _CRAWL_SALT_INNER = 0x0D03A101
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _LIB_CANDIDATES = (
-    _REPO_ROOT / "target" / "release" / "libmeridian_net.so",
-    _REPO_ROOT / "target" / "debug" / "libmeridian_net.so",
+    _REPO_ROOT / "target" / "release" / _cdylib_filename("meridian_net"),
+    _REPO_ROOT / "target" / "debug" / _cdylib_filename("meridian_net"),
 )
 
 

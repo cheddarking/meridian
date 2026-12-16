@@ -2,6 +2,8 @@
 name = "meridian-net"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/cheddarking/meridian"
 description = "Production Rust Semantic Cell HRW DHT, GossipSub Hot-Delta Ring Buffer, 2-Hop Oblivious Onion Relay, Local PPR Trust Lens, and BitTorrent Reciprocity engine"
 
 [lib]

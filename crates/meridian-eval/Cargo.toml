@@ -2,6 +2,8 @@
 name = "meridian-eval"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/cheddarking/meridian"
 description = "Unified Rust CI gatekeeper, chaos suite, and Pareto regression runner across all Meridian crates"
 
 [lib]

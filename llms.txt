@@ -1,0 +1,28 @@
+# Meridian
+
+> Zero-gatekeeper, Minimum-Description-Length (MDL) compressed peer-to-peer semantic web search in Rust + Python (~80 bytes/page), with local AI synthesis, composable Trust Lenses, `/.well-known/webindex` site capsules, and MCP integration for AI coding agents.
+
+## AI-Agent Quickstart & Setup
+- [Documentation Website](https://cheddarking.github.io/meridian/) (`site/index.html`): Public docs site deployed automatically via GitHub Pages.
+- [AGENT_INSTALL.md](AGENT_INSTALL.md): Non-interactive installation, `meridian init --demo`, verification (`meridian doctor --json`), and MCP auto-configuration (`meridian setup-agent`).
+- [skills/meridian/SKILL.md](skills/meridian/SKILL.md): Portable Agent Skill for Claude Code, Codex, Cursor, OpenCode, and Antigravity.
+- [README.md](README.md): Project overview, Quickstart, Docker Compose swarm, and 10M-page benchmarks.
+
+## Key Commands
+- `./scripts/install_meridian.sh --with-demo` — Build Rust release binaries, Python env, `meridian` CLI, and starter `data/demo` index (`--offline-demo` for offline sandboxes).
+- `uv run meridian doctor --json` — Verify Rust artifacts, Python environment, GPU/CPU, cached models, and active index.
+- `uv run meridian setup-agent --client <claude-code|codex|cursor|claude-desktop|generic> [--apply] [--json]` — Generate or apply stdio MCP configuration with absolute paths.
+- `uv run meridian start --port 8787` — Serve browser UI & REST JSON API (`127.0.0.1:8787`).
+- `uv run meridian mcp` — Start stdio JSON-RPC 2.0 MCP server (`meridian_search`, `meridian_status`, `meridian_bookmarks`, `meridian_trust_lenses`, `meridian_crawl_fresh`, `meridian_synthesize`, `meridian_network_peers`).
+- `uv run meridian node --shards 0,1,2 --bind 0.0.0.0:9101 --advertise <ADDR> --allow-public-relays` — Host a peer node and generate a `meridian://peer/...` invite link.
+- `uv run meridian publish --domain <DOMAIN> --input <DIR> --output <FILE>` — Mint a signed `MWI1` / `/.well-known/webindex` site bundle.
+
+## Architecture, Protocols & Governance
+- [docs/LAUNCH_PLAN.md](docs/LAUNCH_PLAN.md): Alpha readiness boundaries and release roadmap.
+- [docs/research/01-architecture-meridian.md](docs/research/01-architecture-meridian.md): MDL-Web, dual-coordinate Semantic Cell + DHT, Three-Engine Epistemic Stack.
+- [docs/rfc/001-meridian-compress-wire-format.md](docs/rfc/001-meridian-compress-wire-format.md): Frozen MRD1/MRD2 compression format & C-ABI.
+- [docs/rfc/002-meridian-net-protocol.md](docs/rfc/002-meridian-net-protocol.md): Frozen HRW DHT, MND1/MNET 2-hop onion routing & Local PPR.
+- [docs/rfc/003-meridian-crawl-protocol.md](docs/rfc/003-meridian-crawl-protocol.md): Frozen MWI1 capsules, crawl leases, WAL LSM & Vec2Vec bridge.
+- [docs/rfc/004-meridian-rank-protocol.md](docs/rfc/004-meridian-rank-protocol.md): Frozen Trust Lenses & Engine 3 guardrails.
+- [AGENTS.md](AGENTS.md): Contributor/researcher invariants (label isolation, round-trip serialization, Verified Ledger).
+- [SECURITY.md](SECURITY.md): Security boundaries and self-hosting guidance.
