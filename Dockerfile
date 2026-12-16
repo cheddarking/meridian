@@ -6,7 +6,7 @@ COPY Cargo.toml ./
 COPY crates ./crates
 RUN cargo build --release --workspace
 
-FROM python:3.12-slim AS runtime
+FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
@@ -28,7 +28,8 @@ COPY oracle3 ./oracle3
 COPY scripts ./scripts
 
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
-    && pip install --no-cache-dir "numpy>=2.0" \
+    && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
+    && pip install --no-cache-dir "numpy>=2.0" "sentence-transformers>=3.0" \
     && pip install --no-cache-dir --no-deps --no-build-isolation -e .
 
 EXPOSE 8787 9101 9102 9103

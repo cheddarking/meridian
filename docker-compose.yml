@@ -1,7 +1,9 @@
 services:
   meridian-node-1:
     build: .
+    image: meridian:local
     container_name: meridian-node-1
+    init: true
     command:
       - meridian-node
       - --peer-id
@@ -13,7 +15,7 @@ services:
       - --advertise-addr
       - meridian-node-1:9101
       - --key-hex
-      - 1111111111111111111111111111111111111111111111111111111111111111
+      - "1111111111111111111111111111111111111111111111111111111111111111"
       - --shards-dir
       - /app/data/seed_10m/shards
       - --shards
@@ -27,7 +29,9 @@ services:
 
   meridian-node-2:
     build: .
+    image: meridian:local
     container_name: meridian-node-2
+    init: true
     command:
       - meridian-node
       - --peer-id
@@ -39,7 +43,7 @@ services:
       - --advertise-addr
       - meridian-node-2:9102
       - --key-hex
-      - 2222222222222222222222222222222222222222222222222222222222222222
+      - "2222222222222222222222222222222222222222222222222222222222222222"
       - --shards-dir
       - /app/data/seed_10m/shards
       - --shards
@@ -53,7 +57,9 @@ services:
 
   meridian-node-3:
     build: .
+    image: meridian:local
     container_name: meridian-node-3
+    init: true
     command:
       - meridian-node
       - --peer-id
@@ -65,7 +71,7 @@ services:
       - --advertise-addr
       - meridian-node-3:9103
       - --key-hex
-      - 3333333333333333333333333333333333333333333333333333333333333333
+      - "3333333333333333333333333333333333333333333333333333333333333333"
       - --shards-dir
       - /app/data/seed_10m/shards
       - --shards
@@ -79,12 +85,19 @@ services:
 
   meridian-web:
     build: .
+    image: meridian:local
     container_name: meridian-web
+    init: true
+    user: "${UID:-1000}:${GID:-1000}"
     depends_on:
       - meridian-node-1
       - meridian-node-2
       - meridian-node-3
     environment:
+      - HOME=/tmp
+      - HF_HOME=/cache/huggingface
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
       - MERIDIAN_SYNTH_MODE=extractive
     entrypoint:
       - python3
@@ -99,7 +112,7 @@ services:
             SwarmPeer(1002, 102, 18, "meridian-node-2:9102", bytes.fromhex("22"*32), tuple(range(4, 12))),
             SwarmPeer(1003, 103, 18, "meridian-node-3:9103", bytes.fromhex("33"*32), tuple(range(8, 16))),
         ]
-        for _ in range(30):
+        for _ in range(60):
             if all(onion_ping_rpc(p, timeout_ms=500) is not None for p in peers):
                 break
             time.sleep(0.5)
@@ -113,5 +126,6 @@ services:
         raise SystemExit(main(["start", "--corpus", "/app/data/seed_10m", "--swarm", str(cfg), "--host", "0.0.0.0", "--port", "8787", "--no-warmup"]))
     volumes:
       - ./data:/app/data
+      - ${HOME}/.cache/huggingface:/cache/huggingface:ro
     ports:
-      - "8787:8787"
+      - "${MERIDIAN_WEB_PORT:-8787}:8787"
