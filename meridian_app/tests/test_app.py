@@ -175,7 +175,12 @@ def test_mcp_jsonrpc_stdio_protocol(tmp_path: Path) -> None:
         list_resp = handler.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         assert list_resp is not None
         tool_names = {t["name"] for t in list_resp["result"]["tools"]}
-        assert tool_names == {"meridian_search", "meridian_bookmark_domain", "meridian_status"}
+        assert tool_names == {
+            "meridian_search",
+            "meridian_bookmark_domain",
+            "meridian_status",
+            "meridian_crawl_fresh",
+        }
 
         call_resp = handler.handle_request(
             {

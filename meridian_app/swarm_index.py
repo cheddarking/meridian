@@ -35,6 +35,7 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
     c_i32 = ctypes.c_int32
     c_i32_p = ctypes.POINTER(ctypes.c_int32)
     c_i64_p = ctypes.POINTER(ctypes.c_int64)
+    c_u32 = ctypes.c_uint32
     c_u32_p = ctypes.POINTER(ctypes.c_uint32)
     c_u64 = ctypes.c_uint64
     c_u64_p = ctypes.POINTER(ctypes.c_uint64)
@@ -121,6 +122,31 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
         c_u64_p,
     ]
     lib.meridian_net_onion_ping.restype = c_i32
+
+    lib.meridian_net_onion_delta_ingest.argtypes = [
+        c_u8_p,
+        c_usize,
+        c_u64,
+        c_usize,
+        c_u8_p,
+        c_u64_p,
+        c_u8_p,
+        c_u8_p,
+        c_u16,
+        c_u32,
+        c_u64,
+        ctypes.c_float,
+        ctypes.c_float,
+        c_f32_p,
+        c_usize,
+        c_u8_p,
+        c_u64_p,
+        c_usize,
+        c_u64,
+        c_u64,
+        c_u32_p,
+    ]
+    lib.meridian_net_onion_delta_ingest.restype = c_i32
 
 
 def _load_net_lib() -> ctypes.CDLL:
@@ -364,6 +390,54 @@ def onion_ping_rpc(
     }
 
 
+def onion_delta_ingest_rpc(
+    relays: Sequence[SwarmPeer],
+    host: SwarmPeer,
+    shard_id: int,
+    doc_id: int,
+    published_ts: int,
+    authority: float,
+    mdl: float,
+    embedding: np.ndarray,
+    tokens: Sequence[str],
+    *,
+    circuit_id: int,
+    seed: int,
+    timeout_ms: int = 2500,
+) -> tuple[int, int]:
+    """Push a newly crawled page into a peer node's live ring buffer via encrypted onion RPC."""
+    entry_b, hop_d, hop_o, hop_k, host_k = _build_onion_circuit(relays, host)
+    entry_arr = np.frombuffer(entry_b, dtype=np.uint8)
+    emb = np.ascontiguousarray(np.asarray(embedding, dtype=np.float32))
+    tok_d, tok_o = _pack_utf8_strings([str(t) for t in tokens])
+    out_cnt = ctypes.c_uint32(0)
+
+    rc = _LIB.meridian_net_onion_delta_ingest(
+        _u8_ptr(entry_arr),
+        len(entry_b),
+        int(circuit_id),
+        len(relays),
+        _u8_ptr(hop_d),
+        _u64_ptr(hop_o),
+        _u8_ptr(hop_k),
+        _u8_ptr(host_k),
+        int(shard_id),
+        int(doc_id),
+        int(max(0, published_ts)),
+        float(authority),
+        float(mdl),
+        emb.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        int(emb.shape[0]),
+        _u8_ptr(tok_d),
+        _u64_ptr(tok_o),
+        len(tokens),
+        int(seed),
+        int(timeout_ms),
+        ctypes.byref(out_cnt),
+    )
+    return int(rc), int(out_cnt.value)
+
+
 class SwarmMeridianIndex:
     """Distributed P2P index routing Tier-0B slice queries over encrypted 2-hop onion circuits."""
 
@@ -436,6 +510,7 @@ class SwarmMeridianIndex:
         self.queries_routed_via_onion = 0
         self.decoy_circuits_sent = 0
         self.failovers_recovered = 0
+        self.hot_deltas_ingested = 0
         self.last_query_telemetry: dict[str, Any] = {
             "enabled": True,
             "real_shards": 0,
@@ -508,6 +583,7 @@ class SwarmMeridianIndex:
                 "queries_routed_via_onion": self.queries_routed_via_onion,
                 "decoy_circuits_sent": self.decoy_circuits_sent,
                 "failovers_recovered": self.failovers_recovered,
+                "hot_deltas_ingested": self.hot_deltas_ingested,
                 "swarm_last_query": dict(self.last_query_telemetry),
             }
 
@@ -722,6 +798,97 @@ class SwarmMeridianIndex:
 
         ranked = sorted(fused_scores.items(), key=lambda kv: kv[1], reverse=True)
         return [int(did) for did, _ in ranked[: int(top_k)]]
+
+    def ingest_hot_delta(
+        self,
+        *,
+        shard_id: int,
+        doc_id: int,
+        published_ts: int,
+        authority: float,
+        mdl: float,
+        embedding: np.ndarray,
+        tokens: Sequence[str],
+    ) -> int:
+        """Replicate a fresh hot-delta page across all online replica hosts for `shard_id`."""
+        with self._state_lock:
+            now = time.monotonic()
+            replicas = [
+                pid
+                for pid in self._shard_replicas.get(int(shard_id), [])
+                if self._unhealthy_until.get(pid, 0.0) <= now
+            ]
+        if not replicas:
+            return 0
+
+        def _push_one(host_pid: int) -> bool:
+            host_peer = self._peer_by_id[host_pid]
+            with self._state_lock:
+                self._circuit_seq += 1
+                cid = self._circuit_seq
+                seed = (self._rng.getrandbits(63)) ^ (cid * 0x9E3779B97F4A7C15)
+                relays = self._select_relays_unlocked(host_pid, seed)
+            rc, _cnt = onion_delta_ingest_rpc(
+                relays,
+                host_peer,
+                shard_id,
+                doc_id,
+                published_ts,
+                authority,
+                mdl,
+                embedding,
+                tokens,
+                circuit_id=cid,
+                seed=seed,
+                timeout_ms=self._rpc_timeout_ms,
+            )
+            if rc == 0:
+                return True
+            if rc != -2:
+                self._mark_failed_circuit_peers(list(relays) + [host_peer])
+                # Fallback direct host delivery if relay dropped
+                if relays:
+                    rc2, _ = onion_delta_ingest_rpc(
+                        (),
+                        host_peer,
+                        shard_id,
+                        doc_id,
+                        published_ts,
+                        authority,
+                        mdl,
+                        embedding,
+                        tokens,
+                        circuit_id=cid + 1,
+                        seed=seed ^ 1,
+                        timeout_ms=self._rpc_timeout_ms,
+                    )
+                    return rc2 == 0
+            return False
+
+        pushed = sum(1 for ok in self._pool.map(_push_one, replicas) if ok)
+        if pushed > 0:
+            with self._state_lock:
+                self.hot_deltas_ingested += 1
+        return pushed
+
+    def sync_hot_deltas(self, records: Sequence[dict[str, Any]]) -> int:
+        """Warm live peer ring buffers with persisted hot deltas from disk."""
+        synced = 0
+        for rec in records:
+            if (
+                self.ingest_hot_delta(
+                    shard_id=int(rec["shard_id"]),
+                    doc_id=int(rec["doc_id"]),
+                    published_ts=int(rec["published_ts"]),
+                    authority=float(rec["authority"]),
+                    mdl=float(rec["mdl"]),
+                    embedding=rec["embedding"],
+                    tokens=rec["tokens"],
+                )
+                > 0
+            ):
+                synced += 1
+        return synced
 
     def close(self) -> None:
         self._pool.shutdown(wait=True)

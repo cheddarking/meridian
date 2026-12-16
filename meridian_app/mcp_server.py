@@ -41,6 +41,11 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                     "description": "Restrict results to zero-authority independent sites.",
                     "default": False,
                 },
+                "prefer_recent": {
+                    "type": "boolean",
+                    "description": "Boost recently published web pages and live hot-delta studies (2025-2026).",
+                    "default": False,
+                },
                 "verify_links": {
                     "type": "boolean",
                     "description": "Check whether result URLs are live online and hide broken/dead pages.",
@@ -72,6 +77,21 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "name": "meridian_status",
         "description": "Inspect loaded Meridian corpus stats, index footprint, warmup state, and bookmarks.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "meridian_crawl_fresh",
+        "description": (
+            "Politely crawl live pages or recent 2025-2026 research papers for a topic/URL, "
+            "mint signed Rust MWI1 capsules, and add them to the live hot-delta index."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "Fresh topic query to discover recent studies."},
+                "url": {"type": "string", "description": "Specific public http(s) URL to crawl politely."},
+                "max_docs": {"type": "integer", "description": "Maximum documents (1-20, default 10).", "default": 10},
+            },
+        },
     },
 ]
 
@@ -135,7 +155,20 @@ class McpProtocolHandler:
                     page=1 if raw_page is None else int(raw_page),
                     use_ai_shield=bool(args.get("use_ai_shield", True)),
                     indie_only=bool(args.get("indie_only", False)),
+                    prefer_recent=bool(args.get("prefer_recent", False)),
                     verify_links=None if raw_vl is None else bool(raw_vl),
+                )
+            elif name == "meridian_crawl_fresh":
+                topic = args.get("topic")
+                url = args.get("url")
+                if (not isinstance(topic, str) or not topic.strip()) and (
+                    not isinstance(url, str) or not url.strip()
+                ):
+                    return self._error(req_id, -32602, "Provide a non-empty `topic` or `url`")
+                payload = self.engine.crawl_fresh(
+                    topic=topic.strip() if isinstance(topic, str) and topic.strip() else None,
+                    url=url.strip() if isinstance(url, str) and url.strip() else None,
+                    max_docs=int(args.get("max_docs", 10)),
                 )
             elif name == "meridian_bookmark_domain":
                 domain = args.get("domain", "")

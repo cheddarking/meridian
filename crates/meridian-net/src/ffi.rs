@@ -4,7 +4,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::gossip_delta::{admit_delta_capsules, required_publish_pow_seconds, CapsuleSubmission};
 use crate::hrw::{admit_crawl_update, hrw_select_k, CrawlProposal};
-use crate::node::{execute_onion_ping, execute_onion_shard_search, ShardSearchError};
+use crate::node::{
+    execute_onion_delta_ingest, execute_onion_ping, execute_onion_shard_search, ShardSearchError,
+};
 use crate::onion::plan_oblivious_routes_batch;
 use crate::reciprocity::{allocate_bandwidth, BandwidthRequest};
 use crate::trust::compute_trust_lens;
@@ -571,6 +573,97 @@ pub unsafe extern "C" fn meridian_net_onion_ping(
             }
             Err(msg) if msg.starts_with("Network error:") => -3,
             Err(_) => -1,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn meridian_net_onion_delta_ingest(
+    entry_addr_ptr: *const u8,
+    entry_addr_len: usize,
+    circuit_id: u64,
+    num_hops: usize,
+    hop_addrs_data_ptr: *const u8,
+    hop_addr_offsets_ptr: *const u64,
+    hop_keys_ptr: *const u8,
+    host_key_ptr: *const u8,
+    shard_id: u16,
+    doc_id: u32,
+    published_ts: u64,
+    authority: f32,
+    mdl: f32,
+    vec_ptr: *const f32,
+    dim: usize,
+    tokens_data_ptr: *const u8,
+    tokens_offsets_ptr: *const u64,
+    num_tokens: usize,
+    seed: u64,
+    timeout_ms: u64,
+    out_shard_delta_count: *mut u32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if entry_addr_ptr.is_null()
+            || entry_addr_len == 0
+            || host_key_ptr.is_null()
+            || vec_ptr.is_null()
+            || dim == 0
+            || out_shard_delta_count.is_null()
+        {
+            return -1;
+        }
+        *out_shard_delta_count = 0;
+
+        let entry_slice = std::slice::from_raw_parts(entry_addr_ptr, entry_addr_len);
+        let Ok(entry_addr) = std::str::from_utf8(entry_slice) else {
+            return -1;
+        };
+        let Ok(hops_owned) = unpack_hops(
+            num_hops,
+            hop_addrs_data_ptr,
+            hop_addr_offsets_ptr,
+            hop_keys_ptr,
+        ) else {
+            return -1;
+        };
+        let hop_refs: Vec<(&str, [u8; 32])> = hops_owned
+            .iter()
+            .map(|(addr, k)| (addr.as_str(), *k))
+            .collect();
+
+        let host_slice = std::slice::from_raw_parts(host_key_ptr, 32);
+        let mut host_key = [0u8; 32];
+        host_key.copy_from_slice(host_slice);
+
+        let emb = std::slice::from_raw_parts(vec_ptr, dim);
+        let Ok(tokens) = unpack_packed_strings(tokens_data_ptr, tokens_offsets_ptr, num_tokens)
+        else {
+            return -1;
+        };
+
+        match execute_onion_delta_ingest(
+            entry_addr,
+            circuit_id,
+            &hop_refs,
+            &host_key,
+            shard_id,
+            doc_id,
+            published_ts,
+            authority,
+            mdl,
+            emb,
+            &tokens,
+            seed,
+            timeout_ms,
+        ) {
+            Ok(cnt) => {
+                *out_shard_delta_count = cnt;
+                0
+            }
+            Err(ShardSearchError::NotHosted(_)) => -2,
+            Err(ShardSearchError::Network(_)) => -3,
+            Err(ShardSearchError::Protocol(_)) => -1,
         }
     }))
     .unwrap_or(-1)

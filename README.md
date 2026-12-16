@@ -96,6 +96,9 @@ uv run python -m meridian_app.mcp_server
 
 # Or run a 6-node peer-to-peer swarm across data/seed_10m (3x slice replication + 2-hop encrypted routing)
 uv run python scripts/run_local_swarm.py --corpus data/seed_10m --nodes 6 --replicas 3 --web-port 8787
+
+# Or pull fresh live pages on a topic into hot_deltas.sqlite (with Rust PoW & robots/noindex checks)
+uv run python scripts/crawl_fresh.py --corpus data/seed_10m --topic "ovarian cancer research" --max-docs 12
 ```
 
 ## Repository Structure

@@ -300,6 +300,37 @@
       color: var(--warn-ink);
     }
 
+    .badge-live {
+      background: #dcfce7;
+      color: #166534;
+    }
+
+    .badge-year {
+      background: #f4f4f0;
+      color: var(--muted);
+    }
+
+    .crawl-btn {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #99f6e4;
+      border-radius: 999px;
+      padding: 5px 13px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .crawl-btn:hover:not(:disabled) {
+      background: #ccfbf1;
+      border-color: var(--accent);
+    }
+
+    .crawl-btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
     .trust-btn {
       border: 1px solid var(--border);
       background: #ffffff;
@@ -455,6 +486,13 @@
           <input type="checkbox" id="verifyLinksToggle" checked />
           Verify Live Links (hide offline / broken pages)
         </label>
+        <label class="toggle-label" title="Prioritize newer 2025-2026 pages and freshly crawled live studies over older articles.">
+          <input type="checkbox" id="preferRecentToggle" />
+          Prefer Recent (boost 2025–2026 pages)
+        </label>
+        <button type="button" id="crawlFreshBtn" class="crawl-btn" title="Politely fetch fresh 2025-2026 pages and live peer-reviewed studies for your current topic.">
+          ↻ Pull Fresh Live Pages
+        </button>
       </div>
 
       <div class="samples-row">
@@ -484,6 +522,8 @@
     const aiShieldToggle = document.getElementById("aiShieldToggle");
     const indieOnlyToggle = document.getElementById("indieOnlyToggle");
     const verifyLinksToggle = document.getElementById("verifyLinksToggle");
+    const preferRecentToggle = document.getElementById("preferRecentToggle");
+    const crawlFreshBtn = document.getElementById("crawlFreshBtn");
     const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
     const trustedBar = document.getElementById("trustedBar");
@@ -548,6 +588,9 @@
           stateMsg = "AI warmup issue";
         }
         let sliceMsg = st.sharded ? " · " + st.num_shards + " slices" : "";
+        if (Number(st.hot_deltas_count || 0) > 0) {
+          sliceMsg += " · +" + Number(st.hot_deltas_count).toLocaleString() + " live updates";
+        }
         if (st.swarm_mode) {
           sliceMsg +=
             " · P2P Swarm (" +
@@ -730,6 +773,18 @@
         domSpan.textContent = item.rank + ". " + item.domain;
         left.appendChild(domSpan);
 
+        if (item.is_fresh_delta) {
+          const b = document.createElement("span");
+          b.className = "badge badge-live";
+          b.textContent = item.published_year ? "Live " + item.published_year : "Live Update";
+          left.appendChild(b);
+        } else if (item.published_year) {
+          const b = document.createElement("span");
+          b.className = "badge badge-year";
+          b.textContent = String(item.published_year);
+          left.appendChild(b);
+        }
+
         if (item.source === "wikipedia") {
           const b = document.createElement("span");
           b.className = "badge badge-wiki";
@@ -836,6 +891,7 @@
             top_k: 10,
             use_ai_shield: aiShieldToggle.checked,
             indie_only: indieOnlyToggle.checked,
+            prefer_recent: preferRecentToggle.checked,
             verify_links: verifyLinksToggle.checked,
           }),
         });
@@ -886,6 +942,50 @@
     verifyLinksToggle.addEventListener("change", () => {
       if (queryInput.value.trim() && lastSearchData) {
         runSearch(queryInput.value.trim(), 1);
+      }
+    });
+
+    preferRecentToggle.addEventListener("change", () => {
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim(), 1);
+      }
+    });
+
+    crawlFreshBtn.addEventListener("click", async () => {
+      const q = queryInput.value.trim();
+      if (!q) {
+        queryInput.focus();
+        metaBar.textContent = "Type a topic in the search box first, then click Pull Fresh Live Pages.";
+        return;
+      }
+      if (isSearching) return;
+      crawlFreshBtn.disabled = true;
+      searchBtn.disabled = true;
+      metaBar.textContent = "Fetching fresh live 2025-2026 pages for '" + q + "'...";
+      try {
+        const resp = await fetch("/api/crawl", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic: q, max_docs: 10 }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          metaBar.textContent = data.error || "Live crawl failed";
+          return;
+        }
+        preferRecentToggle.checked = true;
+        metaBar.textContent =
+          "Added " +
+          Number(data.fetched || 0) +
+          " live pages (" +
+          Number(data.total_hot_deltas || 0).toLocaleString() +
+          " total live updates). Refreshing results...";
+        await runSearch(q, 1);
+      } catch (err) {
+        metaBar.textContent = "Could not fetch live updates right now.";
+      } finally {
+        crawlFreshBtn.disabled = false;
+        searchBtn.disabled = false;
       }
     });
 

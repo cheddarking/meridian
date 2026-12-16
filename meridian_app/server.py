@@ -92,6 +92,7 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                 per_page = None if raw_per is None else int(raw_per)
                 use_ai_shield = bool(body.get("use_ai_shield", True))
                 indie_only = bool(body.get("indie_only", False))
+                prefer_recent = bool(body.get("prefer_recent", False))
                 raw_vl = body.get("verify_links")
                 verify_links = None if raw_vl is None else bool(raw_vl)
                 res = self.server.engine.search(
@@ -101,9 +102,34 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                     per_page=per_page,
                     use_ai_shield=use_ai_shield,
                     indie_only=indie_only,
+                    prefer_recent=prefer_recent,
                     verify_links=verify_links,
                 )
                 self._send_json(HTTPStatus.OK, res)
+                return
+
+            if path == "/api/crawl":
+                topic = body.get("topic")
+                url = body.get("url")
+                feed_url = body.get("feed_url")
+                has_topic = isinstance(topic, str) and bool(topic.strip())
+                has_url = isinstance(url, str) and bool(url.strip())
+                has_feed = isinstance(feed_url, str) and bool(feed_url.strip())
+                if not (has_topic or has_url or has_feed):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "Provide a non-empty topic, url, or feed_url"},
+                    )
+                    return
+                raw_max = body.get("max_docs")
+                max_docs = 10 if raw_max is None else max(1, min(20, int(raw_max)))
+                summary = self.server.engine.crawl_fresh(
+                    topic=topic.strip() if has_topic else None,
+                    url=url.strip() if has_url else None,
+                    feed_url=feed_url.strip() if has_feed else None,
+                    max_docs=max_docs,
+                )
+                self._send_json(HTTPStatus.OK, summary)
                 return
 
             if path == "/api/bookmarks":

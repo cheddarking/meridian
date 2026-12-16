@@ -17,7 +17,16 @@ from urllib.parse import unquote, urlparse
 
 import numpy as np
 
+from meridian_app.freshness import extract_published_year, freshness_adjustment
 from meridian_app.link_health import LinkHealthCache
+from meridian_app.live_crawl import (
+    HOT_DELTA_DOC_ID_BASE,
+    HotDeltaStore,
+    crawl_url_polite,
+    fetch_fresh_research_for_topic,
+    fetch_rss_feed_items,
+    ingest_articles_into_corpus,
+)
 from meridian_app.sharded_index import ShardedMeridianIndex
 from meridian_app.swarm_index import SwarmMeridianIndex
 from oracle1.corpus import BenchmarkDataset, CrawlDocument, load_external_benchmark
@@ -127,6 +136,7 @@ class _StoredDoc:
     authority: float
     source: str
     text: str
+    published_ts: int | None = None
 
 
 class _MemoryDocStore:
@@ -303,10 +313,14 @@ class MeridianSearchEngine:
         link_checker: Callable[[Sequence[str]], dict[str, bool]] | None = None,
         query_embedder: Callable[[str], np.ndarray] | None = None,
         reranker: RustEpistemicReranker | None = None,
+        hot_delta_store: HotDeltaStore | None = None,
+        corpus_dir: Path | None = None,
     ) -> None:
         self.index = index
         self.dim = int(index.dim)
         self._doc_store = doc_store
+        self._hot_delta_store = hot_delta_store
+        self._corpus_dir = Path(corpus_dir) if corpus_dir is not None else None
         self._is_sqlite_corpus = isinstance(doc_store, _SqliteDocStore)
         self._is_sharded = isinstance(index, (ShardedMeridianIndex, SwarmMeridianIndex))
 
@@ -359,6 +373,8 @@ class MeridianSearchEngine:
         self._warmup_error: str | None = None
 
     def _get_mdl(self, doc_id: int) -> float:
+        if self._hot_delta_store is not None and doc_id >= HOT_DELTA_DOC_ID_BASE:
+            return self._hot_delta_store.get_mdl(doc_id)
         if isinstance(self.index, (ShardedMeridianIndex, SwarmMeridianIndex)):
             return self.index.get_mdl(doc_id)
         if self._mdl_fast is not None:
@@ -393,10 +409,13 @@ class MeridianSearchEngine:
                 else (cdir / ".meridian_link_cache.json")
             )
             doc_store = _SqliteDocStore(db_path)
+            hot_store = HotDeltaStore(cdir / "hot_deltas.sqlite")
             if (cdir / "atlas.json").is_file() and (cdir / "atlas_centroids.f32.npy").is_file():
                 idx: ShardedMeridianIndex | SwarmMeridianIndex
                 if swarm_config is not None:
                     idx = SwarmMeridianIndex(cdir, swarm_config)
+                    if hot_store.count() > 0:
+                        idx.sync_hot_deltas(hot_store.iter_all_for_sync())
                 else:
                     idx = ShardedMeridianIndex(cdir)
                 return cls(
@@ -407,6 +426,8 @@ class MeridianSearchEngine:
                     corpus_label=str(cdir),
                     bookmarks_path=bm_path,
                     link_cache_path=lk_path,
+                    hot_delta_store=hot_store,
+                    corpus_dir=cdir,
                 )
 
             idx_name = str(manifest.get("index_file", "index.mrd2"))
@@ -424,6 +445,8 @@ class MeridianSearchEngine:
                 corpus_label=str(cdir),
                 bookmarks_path=bm_path,
                 link_cache_path=lk_path,
+                hot_delta_store=hot_store,
+                corpus_dir=cdir,
             )
 
         ds = load_external_benchmark(cdir)
@@ -606,6 +629,7 @@ class MeridianSearchEngine:
         *,
         use_ai_shield: bool,
         indie_only: bool,
+        prefer_recent: bool,
         bm_set: set[str],
     ) -> tuple[list[int], dict[int, str], dict[int, bool]]:
         """Relevance-first ranking with Wikipedia/reference protection against RoBERTa false flags."""
@@ -679,6 +703,10 @@ class MeridianSearchEngine:
                 + 0.08 * float(d.authority)
                 + 0.06 * mdl
             )
+            pub_year = extract_published_year(
+                d.url, d.text, source=d.source, published_ts=d.published_ts
+            )
+            score += freshness_adjustment(pub_year, source=d.source, prefer_recent=prefer_recent)
             if inj_map[did]:
                 score -= 1.0
             if use_ai_shield and did in p_min_map:
@@ -707,6 +735,32 @@ class MeridianSearchEngine:
                 overflow.append(did)
         return capped + overflow, snippet_kwic, inj_map
 
+    def _get_many_combined(self, doc_ids: Sequence[int]) -> dict[int, _StoredDoc]:
+        static_ids = [int(d) for d in doc_ids if int(d) < HOT_DELTA_DOC_ID_BASE]
+        hot_ids = [int(d) for d in doc_ids if int(d) >= HOT_DELTA_DOC_ID_BASE]
+        docs_map = self._doc_store.get_many(static_ids) if static_ids else {}
+        if hot_ids and self._hot_delta_store is not None:
+            for did, rec in self._hot_delta_store.get_many(hot_ids).items():
+                docs_map[did] = _StoredDoc(
+                    doc_id=int(rec["doc_id"]),
+                    title=str(rec["title"]),
+                    url=str(rec["url"]),
+                    domain=str(rec["domain"]),
+                    authority=float(rec["authority"]),
+                    source=str(rec["source"]),
+                    text=str(rec["text"]),
+                    published_ts=int(rec["published_ts"]),
+                )
+        return docs_map
+
+    def _filter_indie_combined(self, scan_ids: Sequence[int]) -> list[int]:
+        static_scan = [int(d) for d in scan_ids if int(d) < HOT_DELTA_DOC_ID_BASE]
+        hot_scan = [int(d) for d in scan_ids if int(d) >= HOT_DELTA_DOC_ID_BASE]
+        allowed: set[int] = set(self._doc_store.filter_indie_ids(static_scan) if static_scan else [])
+        if hot_scan and self._hot_delta_store is not None:
+            allowed.update(self._hot_delta_store.filter_indie_ids(hot_scan))
+        return [int(d) for d in scan_ids if int(d) in allowed]
+
     def _fill_reranked_block(
         self,
         session: _QuerySession,
@@ -714,6 +768,7 @@ class MeridianSearchEngine:
         *,
         use_ai_shield: bool,
         indie_only: bool,
+        prefer_recent: bool,
         per_page: int,
         bm_set: set[str],
     ) -> float:
@@ -738,7 +793,7 @@ class MeridianSearchEngine:
                 scan = session.raw_candidate_ids[session.raw_cursor : session.raw_cursor + scan_step]
                 indie_hits = [
                     did
-                    for did in self._doc_store.filter_indie_ids(scan)
+                    for did in self._filter_indie_combined(scan)
                     if did not in session.seen_doc_ids and did not in picked_set
                 ]
                 needed = _RERANK_BLOCK_SIZE - len(eligible_ids)
@@ -757,7 +812,7 @@ class MeridianSearchEngine:
         if not eligible_ids:
             return 0.0
 
-        docs_map = self._doc_store.get_many(eligible_ids)
+        docs_map = self._get_many_combined(eligible_ids)
         present_ids = [did for did in eligible_ids if did in docs_map]
         if not present_ids:
             return 0.0
@@ -771,6 +826,7 @@ class MeridianSearchEngine:
                 docs_map,
                 use_ai_shield=use_ai_shield,
                 indie_only=indie_only,
+                prefer_recent=prefer_recent,
                 bm_set=bm_set,
             )
             ai_shield_ms = (time.perf_counter() - t_ai0) * 1000.0
@@ -842,6 +898,7 @@ class MeridianSearchEngine:
         *,
         use_ai_shield: bool,
         indie_only: bool,
+        prefer_recent: bool,
         verify_links: bool,
         bm_set: set[str],
     ) -> tuple[_QuerySession, bool, float, float]:
@@ -849,6 +906,7 @@ class MeridianSearchEngine:
             clean_q,
             bool(use_ai_shield),
             bool(indie_only),
+            bool(prefer_recent),
             bool(verify_links),
             tuple(sorted(bm_set)),
         )
@@ -872,6 +930,19 @@ class MeridianSearchEngine:
             else []
         )
         rust_search_ms = (time.perf_counter() - t_rust0) * 1000.0
+
+        if self._hot_delta_store is not None and self._hot_delta_store.count() > 0:
+            local_hot = self._hot_delta_store.search_vectors(q_vec, q_tokens, top_k=24)
+            if local_hot:
+                if prefer_recent:
+                    hot_set = set(local_hot)
+                    candidate_ids = local_hot + [d for d in candidate_ids if d not in hot_set]
+                else:
+                    seen_c = set(candidate_ids)
+                    extras = [d for d in local_hot if d not in seen_c]
+                    if extras:
+                        candidate_ids = extras + candidate_ids
+
         swarm_snapshot: dict[str, Any] | None = None
         if isinstance(self.index, SwarmMeridianIndex):
             swarm_snapshot = dict(self.index.last_query_telemetry)
@@ -888,6 +959,58 @@ class MeridianSearchEngine:
                 self._query_cache.popitem(last=False)
             return new_session, False, embed_ms, rust_search_ms
 
+    def _embed_documents(self, texts: list[str]) -> np.ndarray:
+        if self._custom_embedder is not None:
+            vecs = [np.asarray(self._custom_embedder(t), dtype=np.float32) for t in texts]
+            return np.vstack(vecs).astype(np.float32)
+        with self._model_lock:
+            model = self._get_or_load_embedder_unlocked()
+            vecs = model.encode(
+                texts,
+                normalize_embeddings=True,
+                show_progress_bar=False,
+                convert_to_numpy=True,
+            )
+            return np.ascontiguousarray(vecs, dtype=np.float32)
+
+    def crawl_fresh(
+        self,
+        *,
+        topic: str | None = None,
+        url: str | None = None,
+        feed_url: str | None = None,
+        max_docs: int = 10,
+        pow_bits: int = 12,
+    ) -> dict[str, Any]:
+        """Crawl fresh live pages/studies, mint Rust MWI1 capsules, and push to swarm peers."""
+        if self._hot_delta_store is None:
+            raise ValueError("Live crawling requires a disk-backed SQLite corpus directory")
+        eff_max = max(1, min(int(max_docs), 30))
+        if url and url.strip():
+            art, status = crawl_url_polite(url.strip())
+            if art is None:
+                raise ValueError(f"Could not crawl URL ({status})")
+            articles = [art]
+        elif feed_url and feed_url.strip():
+            articles = fetch_rss_feed_items(feed_url.strip(), max_items=eff_max)
+        elif topic and topic.strip():
+            articles = fetch_fresh_research_for_topic(topic.strip(), max_results=eff_max)
+        else:
+            raise ValueError("Provide a non-empty `topic`, `url`, or `feed_url`")
+
+        cents = getattr(self.index, "centroids", None)
+        swarm_idx = self.index if isinstance(self.index, SwarmMeridianIndex) else None
+        summary = ingest_articles_into_corpus(
+            self._hot_delta_store,
+            articles,
+            embed_fn=self._embed_documents,
+            atlas_centroids=cents,
+            swarm_index=swarm_idx,
+            pow_bits=max(4, min(20, int(pow_bits))),
+        )
+        self._clear_query_cache()
+        return summary
+
     def search(
         self,
         query: str,
@@ -897,6 +1020,7 @@ class MeridianSearchEngine:
         per_page: int | None = None,
         use_ai_shield: bool = True,
         indie_only: bool = False,
+        prefer_recent: bool = False,
         verify_links: bool | None = None,
     ) -> dict[str, Any]:
         clean_q = query.strip()
@@ -921,6 +1045,7 @@ class MeridianSearchEngine:
             clean_q,
             use_ai_shield=use_ai_shield,
             indie_only=indie_only,
+            prefer_recent=prefer_recent,
             verify_links=eff_verify_links,
             bm_set=bm_set,
         )
@@ -944,6 +1069,7 @@ class MeridianSearchEngine:
                         clean_q,
                         use_ai_shield=use_ai_shield,
                         indie_only=indie_only,
+                        prefer_recent=prefer_recent,
                         per_page=eff_per_page,
                         bm_set=bm_set,
                     )
@@ -991,6 +1117,9 @@ class MeridianSearchEngine:
             norm_dom = _normalize_domain(doc.domain)
             _, _, _, kwic = extract_spans_and_kwic_rust(doc.text, clean_q, max_words=55)
             snippet = kwic or " ".join(doc.text.split()[:55])
+            pub_year = extract_published_year(
+                doc.url, doc.text, source=doc.source, published_ts=doc.published_ts
+            )
             results.append(
                 {
                     "rank": start + idx + 1,
@@ -1001,6 +1130,10 @@ class MeridianSearchEngine:
                     "normalized_domain": norm_dom,
                     "url": _sanitize_http_url(doc.url),
                     "snippet": snippet,
+                    "published_year": pub_year,
+                    "is_fresh_delta": bool(
+                        doc.source == "live_delta" or doc.doc_id >= HOT_DELTA_DOC_ID_BASE
+                    ),
                     "is_indie": float(doc.authority) == 0.0,
                     "is_bookmarked": norm_dom in bm_set,
                     "originality_score": round(self._get_mdl(doc.doc_id), 3),
@@ -1047,8 +1180,12 @@ class MeridianSearchEngine:
             "cached_query": cache_hit,
             "use_ai_shield": bool(use_ai_shield),
             "indie_only": bool(indie_only),
+            "prefer_recent": bool(prefer_recent),
             "verify_links": bool(eff_verify_links),
             "dead_links_hidden": dead_links_hidden,
+            "hot_deltas_count": (
+                self._hot_delta_store.count() if self._hot_delta_store is not None else 0
+            ),
             "timings": {
                 "embed_ms": round(embed_ms, 2),
                 "rust_search_ms": round(rust_search_ms, 2),
@@ -1073,6 +1210,9 @@ class MeridianSearchEngine:
             "warmup_state": self._warmup_state,
             "warmup_error": self._warmup_error,
             "bookmarks": self.list_bookmarks(),
+            "hot_deltas_count": (
+                self._hot_delta_store.count() if self._hot_delta_store is not None else 0
+            ),
             "rust_engines": [
                 "meridian-compress",
                 "meridian-net",
@@ -1090,6 +1230,8 @@ class MeridianSearchEngine:
         self._clear_query_cache()
         if isinstance(self.index, (ShardedMeridianIndex, SwarmMeridianIndex)):
             self.index.close()
+        if self._hot_delta_store is not None:
+            self._hot_delta_store.close()
         self._doc_store.close()
         with self._model_lock:
             self._st_model = None

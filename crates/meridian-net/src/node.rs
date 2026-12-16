@@ -1,9 +1,9 @@
 //! Multi-shard peer-to-peer daemon (`MeridianNode`) and encrypted onion Shard RPC (`MNET` v1).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -17,12 +17,24 @@ use crate::transport::{read_fixed_frame, write_fixed_frame};
 
 pub const RPC_OP_SHARD_SEARCH: u8 = 0x01;
 pub const RPC_OP_PING: u8 = 0x02;
+pub const RPC_OP_DELTA_INGEST: u8 = 0x03;
 
 pub const RPC_STATUS_OK: u8 = 0x00;
 pub const RPC_STATUS_NOT_HOSTED: u8 = 0x01;
 
 pub const MAX_TWO_HOP_QUERY_BYTES: usize = ONION_BODY_LEN - 3 - 2 * RELAY_STEP_OVERHEAD; // 1,797 B
 pub const MAX_SHARD_REPLY_DOC_IDS: usize = (ONION_BODY_LEN - 18 - 3) / 4; // 494
+pub const MAX_HOT_DELTAS_PER_SHARD: usize = 512;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HotDeltaEntry {
+    pub doc_id: u32,
+    pub published_ts: u64,
+    pub authority: f32,
+    pub mdl: f32,
+    pub embedding: Vec<f32>,
+    pub tokens: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodePingStats {
@@ -49,6 +61,67 @@ impl std::fmt::Display for ShardSearchError {
     }
 }
 
+fn collect_bounded_tokens<'a>(
+    tokens: &[&'a str],
+    base_bytes: usize,
+    max_bytes: usize,
+) -> (Vec<&'a [u8]>, usize) {
+    let mut kept: Vec<&'a [u8]> = Vec::new();
+    let mut total_bytes = base_bytes;
+    for &tok in tokens {
+        if kept.len() >= u8::MAX as usize {
+            break;
+        }
+        let tb = tok.as_bytes();
+        if tb.is_empty() || tb.len() > u8::MAX as usize {
+            continue;
+        }
+        if total_bytes + 1 + tb.len() > max_bytes {
+            break;
+        }
+        total_bytes += 1 + tb.len();
+        kept.push(tb);
+    }
+    (kept, total_bytes)
+}
+
+fn decode_vec_and_tokens(
+    bytes: &[u8],
+    pos: &mut usize,
+    dim: usize,
+    tok_cnt: usize,
+) -> Result<(Vec<f32>, Vec<String>), String> {
+    let vec_bytes = dim * 4;
+    if bytes.len() < *pos + vec_bytes {
+        return Err("Truncated vector payload".into());
+    }
+    let mut qv = Vec::with_capacity(dim);
+    for _ in 0..dim {
+        qv.push(f32::from_le_bytes(bytes[*pos..*pos + 4].try_into().unwrap()));
+        *pos += 4;
+    }
+    let mut toks = Vec::with_capacity(tok_cnt);
+    for _ in 0..tok_cnt {
+        if *pos >= bytes.len() {
+            return Err("Truncated token count".into());
+        }
+        let tlen = bytes[*pos] as usize;
+        *pos += 1;
+        if *pos + tlen > bytes.len() {
+            return Err("Truncated token bytes".into());
+        }
+        let s = std::str::from_utf8(&bytes[*pos..*pos + tlen])
+            .map_err(|_| "Invalid UTF-8 RPC token".to_string())?
+            .to_string();
+        toks.push(s);
+        *pos += tlen;
+    }
+    if *pos != bytes.len() {
+        return Err("Trailing bytes in RPC payload".into());
+    }
+    Ok((qv, toks))
+}
+
 pub fn encode_shard_search_query(
     shard_id: u16,
     vec: &[f32],
@@ -66,22 +139,8 @@ pub fn encode_shard_search_query(
     }
 
     let capped_k = top_k.min(MAX_SHARD_REPLY_DOC_IDS as u16);
-    let mut kept_tokens: Vec<&[u8]> = Vec::new();
-    let mut total_bytes = header_and_vec;
-    for &tok in tokens {
-        if kept_tokens.len() >= u8::MAX as usize {
-            break;
-        }
-        let tb = tok.as_bytes();
-        if tb.is_empty() || tb.len() > u8::MAX as usize {
-            continue;
-        }
-        if total_bytes + 1 + tb.len() > MAX_TWO_HOP_QUERY_BYTES {
-            break;
-        }
-        total_bytes += 1 + tb.len();
-        kept_tokens.push(tb);
-    }
+    let (kept_tokens, total_bytes) =
+        collect_bounded_tokens(tokens, header_and_vec, MAX_TWO_HOP_QUERY_BYTES);
 
     let mut out = Vec::with_capacity(total_bytes);
     out.push(RPC_OP_SHARD_SEARCH);
@@ -111,35 +170,108 @@ pub fn decode_shard_search_query(bytes: &[u8]) -> Result<(u16, Vec<f32>, Vec<Str
     let dim = u16::from_le_bytes([bytes[5], bytes[6]]) as usize;
     let tok_cnt = bytes[7] as usize;
     let mut pos = 8usize;
-    let vec_bytes = dim * 4;
-    if bytes.len() < pos + vec_bytes {
-        return Err("Truncated shard query vector".into());
-    }
-    let mut qv = Vec::with_capacity(dim);
-    for _ in 0..dim {
-        qv.push(f32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()));
-        pos += 4;
-    }
-    let mut toks = Vec::with_capacity(tok_cnt);
-    for _ in 0..tok_cnt {
-        if pos >= bytes.len() {
-            return Err("Truncated shard token count".into());
-        }
-        let tlen = bytes[pos] as usize;
-        pos += 1;
-        if pos + tlen > bytes.len() {
-            return Err("Truncated shard token bytes".into());
-        }
-        let s = std::str::from_utf8(&bytes[pos..pos + tlen])
-            .map_err(|_| "Invalid UTF-8 shard query token".to_string())?
-            .to_string();
-        toks.push(s);
-        pos += tlen;
-    }
-    if pos != bytes.len() {
-        return Err("Trailing bytes in shard search query".into());
-    }
+    let (qv, toks) = decode_vec_and_tokens(bytes, &mut pos, dim, tok_cnt)?;
     Ok((shard_id, qv, toks, top_k))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn encode_delta_ingest_payload(
+    shard_id: u16,
+    doc_id: u32,
+    published_ts: u64,
+    authority: f32,
+    mdl: f32,
+    vec: &[f32],
+    tokens: &[&str],
+) -> Result<Vec<u8>, String> {
+    if vec.len() > u16::MAX as usize {
+        return Err("Delta embedding exceeds wire limit".into());
+    }
+    let header_and_vec = 20 + vec.len() * 4;
+    if header_and_vec > MAX_TWO_HOP_QUERY_BYTES {
+        return Err(format!(
+            "Delta payload ({header_and_vec} B) exceeds 2-hop onion capacity ({MAX_TWO_HOP_QUERY_BYTES} B)"
+        ));
+    }
+    let (kept_tokens, total_bytes) =
+        collect_bounded_tokens(tokens, header_and_vec, MAX_TWO_HOP_QUERY_BYTES);
+    let auth_u8 = (authority.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mdl_u8 = (mdl.clamp(0.0, 1.0) * 255.0).round() as u8;
+
+    let mut out = Vec::with_capacity(total_bytes);
+    out.push(RPC_OP_DELTA_INGEST);
+    out.extend_from_slice(&shard_id.to_le_bytes());
+    out.extend_from_slice(&doc_id.to_le_bytes());
+    out.extend_from_slice(&published_ts.to_le_bytes());
+    out.push(auth_u8);
+    out.push(mdl_u8);
+    out.extend_from_slice(&(vec.len() as u16).to_le_bytes());
+    out.push(kept_tokens.len() as u8);
+    for &v in vec {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for tb in kept_tokens {
+        out.push(tb.len() as u8);
+        out.extend_from_slice(tb);
+    }
+    Ok(out)
+}
+
+#[allow(clippy::type_complexity)]
+pub fn decode_delta_ingest_payload(
+    bytes: &[u8],
+) -> Result<(u16, HotDeltaEntry), String> {
+    if bytes.len() < 20 {
+        return Err("Delta ingest payload too short".into());
+    }
+    if bytes[0] != RPC_OP_DELTA_INGEST {
+        return Err(format!("Unexpected delta RPC opcode {:#x}", bytes[0]));
+    }
+    let shard_id = u16::from_le_bytes([bytes[1], bytes[2]]);
+    let doc_id = u32::from_le_bytes(bytes[3..7].try_into().unwrap());
+    let published_ts = u64::from_le_bytes(bytes[7..15].try_into().unwrap());
+    let authority = (bytes[15] as f32) / 255.0;
+    let mdl = (bytes[16] as f32) / 255.0;
+    let dim = u16::from_le_bytes([bytes[17], bytes[18]]) as usize;
+    let tok_cnt = bytes[19] as usize;
+    let mut pos = 20usize;
+    let (raw_vec, toks) = decode_vec_and_tokens(bytes, &mut pos, dim, tok_cnt)?;
+    let norm = raw_vec
+        .iter()
+        .map(|&x| x * x)
+        .sum::<f32>()
+        .sqrt()
+        .max(1e-12);
+    let embedding: Vec<f32> = raw_vec.into_iter().map(|x| x / norm).collect();
+    let tokens: Vec<String> = toks.into_iter().map(|t| t.to_ascii_lowercase()).collect();
+    Ok((
+        shard_id,
+        HotDeltaEntry {
+            doc_id,
+            published_ts,
+            authority,
+            mdl,
+            embedding,
+            tokens,
+        },
+    ))
+}
+
+pub fn encode_delta_ingest_reply(status: u8, shard_delta_count: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5);
+    out.push(status);
+    out.extend_from_slice(&shard_delta_count.to_le_bytes());
+    out
+}
+
+pub fn decode_delta_ingest_reply(bytes: &[u8]) -> Result<(u8, u32), String> {
+    if bytes.len() != 5 {
+        return Err("Invalid delta ingest reply length".into());
+    }
+    Ok((
+        bytes[0],
+        u32::from_le_bytes(bytes[1..5].try_into().unwrap()),
+    ))
 }
 
 pub fn encode_shard_search_reply(status: u8, doc_ids: &[u32]) -> Vec<u8> {
@@ -218,11 +350,13 @@ fn connect_with_timeout(addr_str: &str, timeout: Duration) -> Result<TcpStream, 
     Ok(stream)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_node_connection(
     mut inbound: TcpStream,
     peer_id: u64,
     node_key: [u8; 32],
     shards: Arc<HashMap<u16, Arc<MeridianIndex>>>,
+    hot_deltas: Arc<RwLock<HashMap<u16, Vec<HotDeltaEntry>>>>,
     counters: Arc<NodeCounters>,
     mix_jitter_ms: u64,
     allow_public_relays: bool,
@@ -283,11 +417,102 @@ fn handle_node_connection(
                     if let Some(idx) = shards.get(&shard_id) {
                         let tok_refs: Vec<&str> = toks.iter().map(|s| s.as_str()).collect();
                         let eff_k = top_k.min(MAX_SHARD_REPLY_DOC_IDS);
-                        let doc_ids = idx.search(&qv, &tok_refs, eff_k);
+                        let static_ids = idx.search(&qv, &tok_refs, eff_k);
+
+                        let mut hot_scored: Vec<(f32, u64, u32)> = Vec::new();
+                        if let Ok(guard) = hot_deltas.read() {
+                            if let Some(entries) = guard.get(&shard_id) {
+                                if !entries.is_empty() && !qv.is_empty() {
+                                    let qn = qv
+                                        .iter()
+                                        .map(|&x| x * x)
+                                        .sum::<f32>()
+                                        .sqrt()
+                                        .max(1e-12);
+                                    let q_unit: Vec<f32> = qv.iter().map(|&x| x / qn).collect();
+                                    let mut q_lower: Vec<String> =
+                                        toks.iter().map(|t| t.to_ascii_lowercase()).collect();
+                                    q_lower.sort();
+                                    q_lower.dedup();
+                                    for entry in entries {
+                                        if entry.embedding.len() != q_unit.len() {
+                                            continue;
+                                        }
+                                        let cos: f32 = q_unit
+                                            .iter()
+                                            .zip(entry.embedding.iter())
+                                            .map(|(&a, &b)| a * b)
+                                            .sum();
+                                        let tok_hits = q_lower
+                                            .iter()
+                                            .filter(|t| entry.tokens.contains(t))
+                                            .count()
+                                            .min(4);
+                                        let score = cos + 0.08 * (tok_hits as f32);
+                                        if score >= 0.42 {
+                                            hot_scored.push((
+                                                score,
+                                                entry.published_ts,
+                                                entry.doc_id,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        let doc_ids = if hot_scored.is_empty() {
+                            static_ids
+                        } else {
+                            hot_scored.sort_by(|a, b| {
+                                b.0.total_cmp(&a.0).then_with(|| b.1.cmp(&a.1))
+                            });
+                            let mut merged = Vec::with_capacity(eff_k);
+                            let mut seen = HashSet::with_capacity(eff_k);
+                            for (_, _, did) in hot_scored.into_iter().take(16) {
+                                if merged.len() >= eff_k {
+                                    break;
+                                }
+                                if seen.insert(did) {
+                                    merged.push(did);
+                                }
+                            }
+                            for did in static_ids {
+                                if merged.len() >= eff_k {
+                                    break;
+                                }
+                                if seen.insert(did) {
+                                    merged.push(did);
+                                }
+                            }
+                            merged
+                        };
+
                         counters.queries_served.fetch_add(1, Ordering::Relaxed);
                         encode_shard_search_reply(RPC_STATUS_OK, &doc_ids)
                     } else {
                         encode_shard_search_reply(RPC_STATUS_NOT_HOSTED, &[])
+                    }
+                }
+                RPC_OP_DELTA_INGEST => {
+                    let Ok((shard_id, entry)) = decode_delta_ingest_payload(&payload) else {
+                        return;
+                    };
+                    if !shards.contains_key(&shard_id) {
+                        encode_delta_ingest_reply(RPC_STATUS_NOT_HOSTED, 0)
+                    } else if let Ok(mut guard) = hot_deltas.write() {
+                        let list = guard.entry(shard_id).or_default();
+                        if let Some(pos) = list.iter().position(|e| e.doc_id == entry.doc_id) {
+                            list[pos] = entry;
+                        } else {
+                            if list.len() >= MAX_HOT_DELTAS_PER_SHARD {
+                                list.remove(0);
+                            }
+                            list.push(entry);
+                        }
+                        encode_delta_ingest_reply(RPC_STATUS_OK, list.len() as u32)
+                    } else {
+                        return;
                     }
                 }
                 RPC_OP_PING => encode_ping_reply(&NodePingStats {
@@ -332,6 +557,8 @@ impl MeridianNode {
         let addr = listener.local_addr()?.to_string();
         let shards_loaded = shards.len() as u16;
         let shards_arc = Arc::new(shards);
+        let hot_deltas: Arc<RwLock<HashMap<u16, Vec<HotDeltaEntry>>>> =
+            Arc::new(RwLock::new(HashMap::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
         let counters = Arc::new(NodeCounters {
@@ -350,6 +577,7 @@ impl MeridianNode {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                     let sh = Arc::clone(&shards_arc);
+                    let hd = Arc::clone(&hot_deltas);
                     let cnt = Arc::clone(&counters_bg);
                     thread::spawn(move || {
                         handle_node_connection(
@@ -357,6 +585,7 @@ impl MeridianNode {
                             peer_id,
                             node_key,
                             sh,
+                            hd,
                             cnt,
                             mix_jitter_ms,
                             allow_public_relays,
@@ -459,6 +688,47 @@ pub fn execute_onion_shard_search(
         RPC_STATUS_NOT_HOSTED => Err(ShardSearchError::NotHosted(shard_id)),
         other => Err(ShardSearchError::Protocol(format!(
             "Unknown shard RPC reply status: {other}"
+        ))),
+    }
+}
+
+/// Send a 0..2-hop encrypted hot-delta ingest frame into a hosting node's ring buffer.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_onion_delta_ingest(
+    entry_addr: &str,
+    circuit_id: u64,
+    hops: &[(&str, [u8; 32])],
+    host_key: &[u8; 32],
+    shard_id: u16,
+    doc_id: u32,
+    published_ts: u64,
+    authority: f32,
+    mdl: f32,
+    embedding: &[f32],
+    tokens: &[&str],
+    seed: u64,
+    timeout_ms: u64,
+) -> Result<u32, ShardSearchError> {
+    let payload = encode_delta_ingest_payload(
+        shard_id,
+        doc_id,
+        published_ts,
+        authority,
+        mdl,
+        embedding,
+        tokens,
+    )
+    .map_err(ShardSearchError::Protocol)?;
+    let reply = send_onion_rpc(
+        entry_addr, circuit_id, hops, host_key, &payload, seed, timeout_ms,
+    )?;
+    let (status, cnt) =
+        decode_delta_ingest_reply(&reply).map_err(ShardSearchError::Protocol)?;
+    match status {
+        RPC_STATUS_OK => Ok(cnt),
+        RPC_STATUS_NOT_HOSTED => Err(ShardSearchError::NotHosted(shard_id)),
+        other => Err(ShardSearchError::Protocol(format!(
+            "Unknown delta ingest RPC reply status: {other}"
         ))),
     }
 }
@@ -643,5 +913,63 @@ mod tests {
         r1.shutdown();
         r2.shutdown();
         backup.shutdown();
+    }
+
+    #[test]
+    fn multi_node_live_hot_delta_ingest_and_two_hop_search() {
+        let (shard0, qv, toks) = build_sample_shard(3000);
+        let tok_refs: Vec<&str> = toks.iter().map(|s| s.as_str()).collect();
+        let k_r1 = [0x51; 32];
+        let k_r2 = [0x52; 32];
+        let k_host = [0x53; 32];
+
+        let mut host_shards = HashMap::new();
+        host_shards.insert(0u16, Arc::clone(&shard0));
+
+        let mut host =
+            MeridianNode::spawn(10, "127.0.0.1:0", k_host, host_shards, 0, false).unwrap();
+        let mut r2 =
+            MeridianNode::spawn(20, "127.0.0.1:0", k_r2, HashMap::new(), 0, false).unwrap();
+        let mut r1 =
+            MeridianNode::spawn(30, "127.0.0.1:0", k_r1, HashMap::new(), 0, false).unwrap();
+
+        let hops = [(r2.addr(), k_r1), (host.addr(), k_r2)];
+        let delta_id = 100_000_001u32;
+        let cnt = execute_onion_delta_ingest(
+            r1.addr(),
+            71,
+            &hops,
+            &k_host,
+            0,
+            delta_id,
+            1_770_000_000,
+            0.75,
+            0.85,
+            &qv,
+            &["ovarian", "cancer", "2026"],
+            901,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(cnt, 1);
+
+        let ids = execute_onion_shard_search(
+            r1.addr(),
+            72,
+            &hops,
+            &k_host,
+            0,
+            &qv,
+            &tok_refs,
+            10,
+            902,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(ids.first().copied(), Some(delta_id));
+
+        r1.shutdown();
+        r2.shutdown();
+        host.shutdown();
     }
 }

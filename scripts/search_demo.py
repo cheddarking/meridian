@@ -21,6 +21,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--page", type=int, default=1, help="1-based results page number.")
     parser.add_argument(
+        "--prefer-recent",
+        action="store_true",
+        help="Boost recently published pages and freshly crawled live hot-delta articles.",
+    )
+    parser.add_argument(
         "--rerank",
         action="store_true",
         help="Also run Layer-4 Engine 3 live AI anti-slop reranking (uses GPU if available).",
@@ -43,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
             top_k=max(1, args.top_k),
             page=max(1, args.page),
             use_ai_shield=args.rerank,
+            prefer_recent=args.prefer_recent,
             verify_links=False if args.no_verify_links else None,
         )
     finally:
@@ -82,6 +88,11 @@ def main(argv: list[str] | None = None) -> int:
 
     for item in res["results"]:
         badges: list[str] = []
+        if item.get("is_fresh_delta"):
+            yr = item.get("published_year")
+            badges.append(f"LIVE {yr}" if yr else "LIVE")
+        elif item.get("published_year"):
+            badges.append(str(item["published_year"]))
         if item.get("source") == "wikipedia":
             badges.append("WIKIPEDIA")
         if item.get("is_indie"):
