@@ -238,13 +238,6 @@
       gap: 14px;
     }
 
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px 18px;
-    }
-
     .card-top {
       display: flex;
       flex-wrap: wrap;
@@ -308,6 +301,311 @@
     .badge-year {
       background: #f4f4f0;
       color: var(--muted);
+    }
+
+    .badge-lens {
+      background: #ede9fe;
+      color: #5b21b6;
+    }
+
+    .lenses-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .lens-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #f4f4f0;
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 0.84rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .lens-pill:hover {
+      border-color: #7c3aed;
+      background: #f5f3ff;
+    }
+
+    .lens-pill.active {
+      background: #ede9fe;
+      border-color: #7c3aed;
+      color: #4c1d95;
+      font-weight: 600;
+    }
+
+    .lens-del {
+      border: none;
+      background: none;
+      color: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 0.95rem;
+    }
+
+    .lens-manage-btn {
+      background: #ffffff;
+      border: 1px dashed var(--border);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .lens-manage-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .lens-drawer {
+      display: none;
+      margin-top: 12px;
+      padding: 14px;
+      background: #faf9f6;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.86rem;
+    }
+
+    .lens-drawer.visible {
+      display: block;
+    }
+
+    .lens-drawer-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-top: 10px;
+    }
+
+    .lens-panel {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .lens-input,
+    .lens-textarea {
+      width: 100%;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 0.86rem;
+      font-family: inherit;
+      background: #ffffff;
+      color: var(--ink);
+    }
+
+    .lens-textarea {
+      min-height: 66px;
+      resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+    }
+
+    .lens-action-btn {
+      background: var(--accent);
+      color: #ffffff;
+      border: none;
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      align-self: flex-start;
+    }
+
+    .lens-action-btn.secondary {
+      background: #f4f4f0;
+      color: var(--ink);
+      border: 1px solid var(--border);
+    }
+
+    .lens-feedback {
+      margin-top: 8px;
+      font-size: 0.83rem;
+      color: var(--accent);
+      min-height: 18px;
+    }
+
+    .ai-card {
+      display: none;
+      background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 42%);
+      border: 1px solid #99f6e4;
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+      box-shadow: 0 2px 10px rgba(15, 118, 110, 0.06);
+    }
+
+    .ai-card.visible {
+      display: block;
+    }
+
+    .ai-card-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .ai-title-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ai-title {
+      font-size: 1rem;
+      font-weight: 700;
+      color: #134e4a;
+      margin: 0;
+    }
+
+    .ai-model-pill {
+      font-size: 0.77rem;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #ccfbf1;
+      color: #115e59;
+    }
+
+    .ai-refresh-btn {
+      border: 1px solid #99f6e4;
+      background: #ffffff;
+      color: #0f766e;
+      border-radius: 8px;
+      padding: 3px 10px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .ai-answer-body {
+      font-size: 0.97rem;
+      line-height: 1.6;
+      color: #18181b;
+      margin-bottom: 10px;
+    }
+
+    .cite-pill {
+      display: inline-block;
+      margin: 0 2px;
+      padding: 0 6px;
+      border-radius: 999px;
+      border: 1px solid #5eead4;
+      background: #ccfbf1;
+      color: #0f766e;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      vertical-align: baseline;
+    }
+
+    .cite-pill:hover {
+      background: #0f766e;
+      color: #ffffff;
+    }
+
+    .ai-shield-note {
+      display: none;
+      font-size: 0.8rem;
+      color: #991b1b;
+      background: #fee2e2;
+      border-radius: 7px;
+      padding: 5px 10px;
+      margin-bottom: 10px;
+    }
+
+    .ai-shield-note.visible {
+      display: block;
+    }
+
+    .ai-citations {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .ai-cite-link {
+      font-size: 0.8rem;
+      color: #0f766e;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 3px 9px;
+      text-decoration: none;
+    }
+
+    .ai-cite-link:hover {
+      border-color: #0f766e;
+      text-decoration: underline;
+    }
+
+    .followup-row {
+      display: flex;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid #ccfbf1;
+    }
+
+    .followup-input {
+      flex: 1;
+      padding: 7px 11px;
+      border: 1px solid #99f6e4;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      background: #ffffff;
+      color: var(--ink);
+    }
+
+    .followup-btn {
+      background: #0f766e;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 0 14px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .card.card-highlight {
+      border-color: #0f766e;
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.2);
     }
 
     .crawl-btn {
@@ -490,6 +788,10 @@
           <input type="checkbox" id="preferRecentToggle" />
           Prefer Recent (boost 2025–2026 pages)
         </label>
+        <label class="toggle-label" title="Generate a short cited answer right on your own machine from top verified pages.">
+          <input type="checkbox" id="aiAnswerToggle" checked />
+          Local AI Answer (private cited summary)
+        </label>
         <button type="button" id="crawlFreshBtn" class="crawl-btn" title="Politely fetch fresh 2025-2026 pages and live peer-reviewed studies for your current topic.">
           ↻ Pull Fresh Live Pages
         </button>
@@ -503,10 +805,53 @@
         <button type="button" class="chip-btn" data-sample="beginner guide to gardening">beginner guide to gardening</button>
       </div>
 
+      <div class="lenses-bar" id="lensesBar"></div>
+      <div class="lens-drawer" id="lensDrawer">
+        <strong>Shareable Community &amp; Personal Trust Lenses</strong>
+        <div class="lens-drawer-grid">
+          <div class="lens-panel">
+            <span>Create Custom Trust Lens</span>
+            <input type="text" id="customLensName" class="lens-input" placeholder="Lens name (e.g. Biology Blogs)" />
+            <input type="text" id="customLensDomains" class="lens-input" placeholder="Domains separated by commas (e.g. arxiv.org, nih.gov)" />
+            <button type="button" id="createLensBtn" class="lens-action-btn">Save &amp; Enable Lens</button>
+          </div>
+          <div class="lens-panel">
+            <span>Share or Import (.json)</span>
+            <button type="button" id="exportBookmarksBtn" class="lens-action-btn secondary">Download My Trusted Sites Lens (.json)</button>
+            <input type="file" id="importLensFile" accept=".json,application/json" />
+            <textarea id="importLensText" class="lens-textarea" placeholder='Paste meridian-lens/v1 JSON here...'></textarea>
+            <button type="button" id="importLensBtn" class="lens-action-btn">Import Lens JSON</button>
+          </div>
+        </div>
+        <div class="lens-feedback" id="lensFeedback"></div>
+      </div>
+
       <div class="trusted-bar" id="trustedBar"></div>
     </section>
 
     <div class="meta-bar" id="metaBar"></div>
+    <section class="ai-card" id="aiAnswerCard" aria-live="polite">
+      <div class="ai-card-header">
+        <div class="ai-title-group">
+          <h2 class="ai-title">Local AI Answer</h2>
+          <span class="ai-model-pill" id="aiModelPill">100% Local · Private</span>
+        </div>
+        <button type="button" id="refreshAiBtn" class="ai-refresh-btn">↻ Refresh summary</button>
+      </div>
+      <div class="ai-shield-note" id="aiShieldNotice"></div>
+      <div class="ai-answer-body" id="aiAnswerBody"></div>
+      <div class="ai-citations" id="aiCitationsBar"></div>
+      <form class="followup-row" id="followupForm">
+        <input
+          type="text"
+          id="followupInput"
+          class="followup-input"
+          placeholder="Ask a follow-up about these results..."
+          autocomplete="off"
+        />
+        <button type="submit" id="followupBtn" class="followup-btn">Ask</button>
+      </form>
+    </section>
     <main class="results-list" id="resultsList">
       <div class="empty-state">
         Type any question above and press <strong>Search</strong>. Your personal trusted sites stay private on your hard drive.
@@ -523,17 +868,38 @@
     const indieOnlyToggle = document.getElementById("indieOnlyToggle");
     const verifyLinksToggle = document.getElementById("verifyLinksToggle");
     const preferRecentToggle = document.getElementById("preferRecentToggle");
+    const aiAnswerToggle = document.getElementById("aiAnswerToggle");
     const crawlFreshBtn = document.getElementById("crawlFreshBtn");
     const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
+    const lensesBar = document.getElementById("lensesBar");
+    const lensDrawer = document.getElementById("lensDrawer");
+    const customLensName = document.getElementById("customLensName");
+    const customLensDomains = document.getElementById("customLensDomains");
+    const createLensBtn = document.getElementById("createLensBtn");
+    const exportBookmarksBtn = document.getElementById("exportBookmarksBtn");
+    const importLensFile = document.getElementById("importLensFile");
+    const importLensText = document.getElementById("importLensText");
+    const importLensBtn = document.getElementById("importLensBtn");
+    const lensFeedback = document.getElementById("lensFeedback");
     const trustedBar = document.getElementById("trustedBar");
     const metaBar = document.getElementById("metaBar");
+    const aiAnswerCard = document.getElementById("aiAnswerCard");
+    const aiModelPill = document.getElementById("aiModelPill");
+    const refreshAiBtn = document.getElementById("refreshAiBtn");
+    const aiShieldNotice = document.getElementById("aiShieldNotice");
+    const aiAnswerBody = document.getElementById("aiAnswerBody");
+    const aiCitationsBar = document.getElementById("aiCitationsBar");
+    const followupForm = document.getElementById("followupForm");
+    const followupInput = document.getElementById("followupInput");
+    const followupBtn = document.getElementById("followupBtn");
     const resultsList = document.getElementById("resultsList");
     const paginationNav = document.getElementById("paginationNav");
 
     let lastSearchData = null;
     let currentPage = 1;
     let isSearching = false;
+    let synthRequestSeq = 0;
 
     function formatBytesMb(bytes) {
       return (bytes / (1024 * 1024)).toFixed(1) + " MB";
@@ -567,6 +933,210 @@
         chip.appendChild(rmBtn);
 
         trustedBar.appendChild(chip);
+      }
+    }
+
+    function renderLenses(lenses) {
+      lensesBar.replaceChildren();
+      const label = document.createElement("span");
+      label.textContent = "Trust Lenses:";
+      lensesBar.appendChild(label);
+
+      for (const lens of lenses || []) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = lens.enabled ? "lens-pill active" : "lens-pill";
+        pill.title = (lens.description || "") + " (" + (lens.domains || []).length + " trusted sites)";
+
+        const nameEl = document.createElement("span");
+        nameEl.textContent = (lens.enabled ? "✓ " : "") + lens.name;
+        pill.appendChild(nameEl);
+
+        pill.addEventListener("click", () => toggleLens(lens.id, !lens.enabled));
+        lensesBar.appendChild(pill);
+
+        if (!lens.builtin) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "lens-del";
+          delBtn.textContent = "×";
+          delBtn.title = "Delete custom lens " + lens.name;
+          delBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            deleteLens(lens.id);
+          });
+          pill.appendChild(delBtn);
+        }
+      }
+
+      const manageBtn = document.createElement("button");
+      manageBtn.type = "button";
+      manageBtn.className = "lens-manage-btn";
+      manageBtn.textContent = lensDrawer.classList.contains("visible")
+        ? "Hide Lens Tools"
+        : "+ Import / Export Lens";
+      manageBtn.addEventListener("click", () => {
+        lensDrawer.classList.toggle("visible");
+        manageBtn.textContent = lensDrawer.classList.contains("visible")
+          ? "Hide Lens Tools"
+          : "+ Import / Export Lens";
+      });
+      lensesBar.appendChild(manageBtn);
+    }
+
+    async function refreshLenses() {
+      try {
+        const resp = await fetch("/api/lenses");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        renderLenses(data.lenses || []);
+      } catch (_) {}
+    }
+
+    async function toggleLens(lensId, enabled) {
+      const resp = await fetch("/api/lenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: lensId, enabled }),
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderLenses(data.lenses || []);
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim(), 1);
+      }
+    }
+
+    async function deleteLens(lensId) {
+      const resp = await fetch("/api/lenses?id=" + encodeURIComponent(lensId), {
+        method: "DELETE",
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderLenses(data.lenses || []);
+      lensFeedback.textContent = "Removed custom lens.";
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim(), 1);
+      }
+    }
+
+    function highlightResultByRank(rankNum) {
+      const target = resultsList.querySelector('.card[data-rank="' + String(rankNum) + '"]');
+      if (!target) return;
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.remove("card-highlight");
+      void target.offsetWidth;
+      target.classList.add("card-highlight");
+      setTimeout(() => target.classList.remove("card-highlight"), 1600);
+    }
+
+    function renderSynthesizedAnswer(data) {
+      aiAnswerCard.classList.add("visible");
+      const sec = Number(data.elapsed_ms || 0) / 1000.0;
+      const modelLabel = data.model ? String(data.model).split("/").pop() : "Local AI";
+      aiModelPill.textContent = "100% Local · " + modelLabel + " · " + sec.toFixed(1) + "s";
+
+      const excl = Number(data.excluded_injections || 0);
+      if (excl > 0) {
+        aiShieldNotice.textContent =
+          "AI Shield excluded " +
+          excl +
+          " page" +
+          (excl === 1 ? "" : "s") +
+          " with hidden prompt-injection tricks from this summary.";
+        aiShieldNotice.classList.add("visible");
+      } else {
+        aiShieldNotice.classList.remove("visible");
+        aiShieldNotice.textContent = "";
+      }
+
+      const citeMap = new Map();
+      for (const c of data.citations || []) {
+        citeMap.set(Number(c.index), c);
+      }
+
+      aiAnswerBody.replaceChildren();
+      const parts = String(data.answer || "").split(/(\[\d+\])/g);
+      for (const part of parts) {
+        const m = /^\[(\d+)\]$/.exec(part);
+        if (m && citeMap.has(Number(m[1]))) {
+          const idx = Number(m[1]);
+          const cite = citeMap.get(idx);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cite-pill";
+          btn.textContent = "[" + idx + "]";
+          btn.title = "Jump to source #" + cite.rank + " (" + cite.domain + ")";
+          btn.addEventListener("click", () => highlightResultByRank(cite.rank));
+          aiAnswerBody.appendChild(btn);
+        } else {
+          aiAnswerBody.appendChild(document.createTextNode(part));
+        }
+      }
+
+      aiCitationsBar.replaceChildren();
+      for (const c of data.citations || []) {
+        const safeUrl =
+          typeof c.url === "string" && (c.url.startsWith("https://") || c.url.startsWith("http://"))
+            ? c.url
+            : "";
+        if (safeUrl) {
+          const a = document.createElement("a");
+          a.className = "ai-cite-link";
+          a.href = safeUrl;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = "[" + c.index + "] " + c.domain + (c.published_year ? " (" + c.published_year + ")" : "");
+          aiCitationsBar.appendChild(a);
+        }
+      }
+    }
+
+    async function runSynthesize(queryText, results, followupText = "") {
+      if (!aiAnswerToggle.checked || !queryText || !results || results.length === 0) {
+        if (!aiAnswerToggle.checked) {
+          aiAnswerCard.classList.remove("visible");
+        }
+        return;
+      }
+      const mySeq = ++synthRequestSeq;
+      aiAnswerCard.classList.add("visible");
+      aiModelPill.textContent = "Thinking locally on your computer...";
+      aiShieldNotice.classList.remove("visible");
+      aiAnswerBody.textContent = followupText
+        ? "Answering follow-up privately from verified sources..."
+        : "Reading top verified pages privately to write a cited answer...";
+      aiCitationsBar.replaceChildren();
+      followupBtn.disabled = true;
+      refreshAiBtn.disabled = true;
+
+      try {
+        const resp = await fetch("/api/synthesize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: queryText,
+            results: results.slice(0, 6),
+            followup: followupText || null,
+            max_sources: 5,
+          }),
+        });
+        const data = await resp.json();
+        if (mySeq !== synthRequestSeq || !aiAnswerToggle.checked) return;
+        if (!resp.ok) {
+          aiAnswerBody.textContent = data.error || "Could not generate local summary.";
+          return;
+        }
+        renderSynthesizedAnswer(data);
+      } catch (_) {
+        if (mySeq === synthRequestSeq) {
+          aiAnswerBody.textContent = "Local AI assistant could not summarize these results.";
+        }
+      } finally {
+        if (mySeq === synthRequestSeq) {
+          followupBtn.disabled = false;
+          refreshAiBtn.disabled = false;
+        }
       }
     }
 
@@ -761,6 +1331,7 @@
       for (const item of items) {
         const card = document.createElement("article");
         card.className = "card";
+        card.dataset.rank = String(item.rank);
 
         const top = document.createElement("div");
         top.className = "card-top";
@@ -789,6 +1360,12 @@
           const b = document.createElement("span");
           b.className = "badge badge-wiki";
           b.textContent = "Wikipedia";
+          left.appendChild(b);
+        }
+        for (const lensName of item.matched_lenses || []) {
+          const b = document.createElement("span");
+          b.className = "badge badge-lens";
+          b.textContent = lensName;
           left.appendChild(b);
         }
         if (item.is_indie) {
@@ -905,6 +1482,12 @@
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
         refreshStatus();
+        if (aiAnswerToggle.checked && (data.results || []).length > 0 && Number(data.page || 1) === 1) {
+          runSynthesize(data.query, data.results);
+        } else if (!aiAnswerToggle.checked || (data.results || []).length === 0) {
+          synthRequestSeq += 1;
+          aiAnswerCard.classList.remove("visible");
+        }
       } catch (err) {
         metaBar.textContent = "Could not reach local Meridian server.";
       } finally {
@@ -951,6 +1534,109 @@
       }
     });
 
+    aiAnswerToggle.addEventListener("change", () => {
+      if (!aiAnswerToggle.checked) {
+        synthRequestSeq += 1;
+        aiAnswerCard.classList.remove("visible");
+      } else if (lastSearchData && (lastSearchData.results || []).length > 0) {
+        runSynthesize(lastSearchData.query, lastSearchData.results);
+      }
+    });
+
+    refreshAiBtn.addEventListener("click", () => {
+      if (lastSearchData && (lastSearchData.results || []).length > 0) {
+        runSynthesize(lastSearchData.query, lastSearchData.results);
+      }
+    });
+
+    followupForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const fu = followupInput.value.trim();
+      if (!fu || !lastSearchData || !(lastSearchData.results || []).length) return;
+      followupInput.value = "";
+      runSynthesize(lastSearchData.query, lastSearchData.results, fu);
+    });
+
+    createLensBtn.addEventListener("click", async () => {
+      const name = customLensName.value.trim();
+      const domains = customLensDomains.value.trim();
+      if (!name || !domains) {
+        lensFeedback.textContent = "Enter both a lens name and at least one domain.";
+        return;
+      }
+      const resp = await fetch("/api/lenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ create: true, name, domains, enabled: true }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        lensFeedback.textContent = data.error || "Could not create lens.";
+        return;
+      }
+      customLensName.value = "";
+      customLensDomains.value = "";
+      renderLenses(data.lenses || []);
+      lensFeedback.textContent = "Saved and enabled '" + data.lens.name + "'.";
+      if (queryInput.value.trim() && lastSearchData) {
+        runSearch(queryInput.value.trim(), 1);
+      }
+    });
+
+    exportBookmarksBtn.addEventListener("click", async () => {
+      const resp = await fetch("/api/lenses/export?id=personal");
+      const data = await resp.json();
+      if (!resp.ok) {
+        lensFeedback.textContent = data.error || "Export failed.";
+        return;
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "meridian-personal-lens.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      lensFeedback.textContent = "Downloaded meridian-personal-lens.json.";
+    });
+
+    importLensFile.addEventListener("change", async () => {
+      const file = importLensFile.files && importLensFile.files[0];
+      if (!file) return;
+      importLensText.value = await file.text();
+    });
+
+    importLensBtn.addEventListener("click", async () => {
+      const raw = importLensText.value.trim();
+      if (!raw) {
+        lensFeedback.textContent = "Choose a .json lens file or paste lens JSON first.";
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        const resp = await fetch("/api/lenses/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          lensFeedback.textContent = data.error || "Invalid lens JSON.";
+          return;
+        }
+        importLensText.value = "";
+        renderLenses(data.lenses || []);
+        lensFeedback.textContent = "Imported lens '" + data.lens.name + "'.";
+        if (queryInput.value.trim() && lastSearchData) {
+          runSearch(queryInput.value.trim(), 1);
+        }
+      } catch (err) {
+        lensFeedback.textContent = "Invalid JSON format.";
+      }
+    });
+
     crawlFreshBtn.addEventListener("click", async () => {
       const q = queryInput.value.trim();
       if (!q) {
@@ -989,6 +1675,7 @@
       }
     });
 
+    refreshLenses();
     refreshStatus();
   </script>
 </body>

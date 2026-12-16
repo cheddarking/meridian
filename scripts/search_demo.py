@@ -26,6 +26,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Boost recently published pages and freshly crawled live hot-delta articles.",
     )
     parser.add_argument(
+        "--lens",
+        action="append",
+        default=None,
+        help="Activate one or more Trust Lens IDs (repeatable, e.g. --lens medical-evidence).",
+    )
+    parser.add_argument(
+        "--summarize",
+        action="store_true",
+        help="Generate a private cited Local AI Answer from the top verified results.",
+    )
+    parser.add_argument(
         "--rerank",
         action="store_true",
         help="Also run Layer-4 Engine 3 live AI anti-slop reranking (uses GPU if available).",
@@ -41,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     engine = MeridianSearchEngine.from_corpus_dir(corpus_dir, swarm_config=args.swarm)
     load_ms = (time.perf_counter() - t0) * 1000.0
+    synth = None
     try:
         st = engine.status()
         res = engine.search(
@@ -50,7 +62,10 @@ def main(argv: list[str] | None = None) -> int:
             use_ai_shield=args.rerank,
             prefer_recent=args.prefer_recent,
             verify_links=False if args.no_verify_links else None,
+            lenses=args.lens,
         )
+        if args.summarize and res.get("results"):
+            synth = engine.synthesize(args.query, results=res["results"])
     finally:
         engine.close()
 
@@ -93,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
             badges.append(f"LIVE {yr}" if yr else "LIVE")
         elif item.get("published_year"):
             badges.append(str(item["published_year"]))
+        for ln in item.get("matched_lenses") or []:
+            badges.append(str(ln))
         if item.get("source") == "wikipedia":
             badges.append("WIKIPEDIA")
         if item.get("is_indie"):
@@ -101,6 +118,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{item['rank']}. {item['title']} — {item['domain']}{badge_str}")
         print(f"   {item['url']}")
         print(f"   {item['snippet'][:190]}...\n")
+
+    if synth is not None:
+        print(
+            f"=== Local AI Cited Answer ({synth.get('model')} | {synth.get('backend')} | "
+            f"{synth.get('elapsed_ms')}ms) ==="
+        )
+        print(synth.get("answer", ""))
+        print()
     return 0
 
 

@@ -29,6 +29,14 @@ from meridian_app.live_crawl import (
 )
 from meridian_app.sharded_index import ShardedMeridianIndex
 from meridian_app.swarm_index import SwarmMeridianIndex
+from meridian_app.synthesizer import LocalSynthesizer
+from meridian_app.trust_lenses import (
+    TrustLens,
+    TrustLensStore,
+    domain_matches_lens,
+    score_domains_with_lenses_rust,
+)
+from meridian_app.trust_lenses import normalize_domain as _normalize_domain
 from oracle1.corpus import BenchmarkDataset, CrawlDocument, load_external_benchmark
 from oracle1.reranker import RerankCandidate, RerankerConfig
 from oracle1.rust_bridge import MeridianIndex
@@ -89,16 +97,6 @@ def _sanitize_http_url(url: str) -> str:
     if parsed.scheme in ("http", "https") and parsed.netloc:
         return parsed.geturl()
     return ""
-
-
-def _normalize_domain(domain: str) -> str:
-    d = domain.strip().lower()
-    if "://" in d:
-        d = urlparse(d).netloc
-    d = d.split("/")[0].split(":")[0].strip()
-    if d.startswith("www."):
-        d = d[4:]
-    return d
 
 
 def _is_reference_trusted(source: str, domain: str, authority: float, bm_set: set[str]) -> bool:
@@ -199,7 +197,7 @@ class _SqliteDocStore:
         conn = getattr(self._local, "conn", None)
         if conn is None:
             uri = f"{self._db_path.as_uri()}?mode=ro"
-            conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+            conn = sqlite3.connect(uri, uri=True, timeout=30.0, check_same_thread=False)
             self._local.conn = conn
             with self._lock:
                 self._conns.append(conn)
@@ -274,6 +272,7 @@ class _QuerySession:
     dead_links_hidden: int = 0
     exhausted: bool = False
     swarm_info: dict[str, Any] | None = None
+    active_lenses: list[TrustLens] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -315,6 +314,8 @@ class MeridianSearchEngine:
         reranker: RustEpistemicReranker | None = None,
         hot_delta_store: HotDeltaStore | None = None,
         corpus_dir: Path | None = None,
+        lenses_path: Path | None = None,
+        synthesizer: LocalSynthesizer | None = None,
     ) -> None:
         self.index = index
         self.dim = int(index.dim)
@@ -352,6 +353,8 @@ class MeridianSearchEngine:
         self._bookmarks_path = bookmarks_path
         self._bm_lock = threading.Lock()
         self._bookmarks: list[str] = self._load_bookmarks_unlocked()
+        self._lens_store = TrustLensStore(lenses_path)
+        self._synthesizer = synthesizer if synthesizer is not None else LocalSynthesizer()
 
         self._custom_link_checker = link_checker
         self._link_cache = (
@@ -391,6 +394,8 @@ class MeridianSearchEngine:
         bookmarks_path: Path | None = None,
         link_cache_path: Path | None = None,
         swarm_config: Path | str | None = None,
+        lenses_path: Path | None = None,
+        synthesizer: LocalSynthesizer | None = None,
     ) -> MeridianSearchEngine:
         cdir = Path(corpus_dir) if corpus_dir is not None else default_corpus_dir()
         embed_model = _DEFAULT_EMBED_MODEL
@@ -401,6 +406,7 @@ class MeridianSearchEngine:
             embed_model = str(manifest.get("embed_model", embed_model))
 
         bm_path = bookmarks_path if bookmarks_path is not None else (cdir / ".meridian_bookmarks.json")
+        ln_path = lenses_path if lenses_path is not None else (cdir / ".meridian_lenses.json")
         db_path = cdir / "docs.sqlite"
         if db_path.is_file():
             lk_path = (
@@ -428,6 +434,8 @@ class MeridianSearchEngine:
                     link_cache_path=lk_path,
                     hot_delta_store=hot_store,
                     corpus_dir=cdir,
+                    lenses_path=ln_path,
+                    synthesizer=synthesizer,
                 )
 
             idx_name = str(manifest.get("index_file", "index.mrd2"))
@@ -447,6 +455,8 @@ class MeridianSearchEngine:
                 link_cache_path=lk_path,
                 hot_delta_store=hot_store,
                 corpus_dir=cdir,
+                lenses_path=ln_path,
+                synthesizer=synthesizer,
             )
 
         ds = load_external_benchmark(cdir)
@@ -468,6 +478,8 @@ class MeridianSearchEngine:
             embed_model=embed_model,
             corpus_label=str(cdir),
             bookmarks_path=bm_path,
+            lenses_path=ln_path,
+            synthesizer=synthesizer,
         )
 
     @classmethod
@@ -479,6 +491,8 @@ class MeridianSearchEngine:
         bookmarks_path: Path | None = None,
         query_embedder: Callable[[str], np.ndarray] | None = None,
         reranker: RustEpistemicReranker | None = None,
+        lenses_path: Path | None = None,
+        synthesizer: LocalSynthesizer | None = None,
     ) -> MeridianSearchEngine:
         crawl_docs = dataset.crawl_documents()
         idx = MeridianIndex.build(crawl_docs, dim=dataset.dim)
@@ -494,6 +508,8 @@ class MeridianSearchEngine:
             bookmarks_path=bookmarks_path,
             query_embedder=query_embedder,
             reranker=reranker,
+            lenses_path=lenses_path,
+            synthesizer=synthesizer,
         )
 
     def _load_bookmarks_unlocked(self) -> list[str]:
@@ -550,6 +566,60 @@ class MeridianSearchEngine:
             out = list(self._bookmarks)
         self._clear_query_cache()
         return out
+
+    def list_lenses(self) -> list[dict[str, Any]]:
+        return self._lens_store.list_lenses()
+
+    def update_lens(
+        self,
+        lens_id: str,
+        *,
+        enabled: bool | None = None,
+        weight: float | None = None,
+    ) -> list[dict[str, Any]]:
+        updated = self._lens_store.update_lens(lens_id, enabled=enabled, weight=weight)
+        self._clear_query_cache()
+        return updated
+
+    def create_lens(
+        self,
+        name: str,
+        *,
+        domains: Sequence[str],
+        description: str = "",
+        suffixes: Sequence[str] = (),
+        prefer_indie: bool = False,
+        demote_domains: Sequence[str] = (),
+        weight: float = 1.0,
+        author: str = "You",
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        lens = self._lens_store.create_custom_lens(
+            name,
+            domains=domains,
+            description=description,
+            suffixes=suffixes,
+            prefer_indie=prefer_indie,
+            demote_domains=demote_domains,
+            weight=weight,
+            author=author,
+            enabled=enabled,
+        )
+        self._clear_query_cache()
+        return lens
+
+    def import_lens(self, payload: dict[str, Any]) -> dict[str, Any]:
+        lens = self._lens_store.import_lens(payload)
+        self._clear_query_cache()
+        return lens
+
+    def export_lens(self, lens_id: str | None = None) -> dict[str, Any]:
+        return self._lens_store.export_lens(lens_id, bookmarks=self.list_bookmarks())
+
+    def delete_lens(self, lens_id: str) -> list[dict[str, Any]]:
+        updated = self._lens_store.delete_lens(lens_id)
+        self._clear_query_cache()
+        return updated
 
     def _get_or_load_embedder_unlocked(self) -> Any:
         if self._st_model is None:
@@ -631,6 +701,7 @@ class MeridianSearchEngine:
         indie_only: bool,
         prefer_recent: bool,
         bm_set: set[str],
+        active_lenses: Sequence[TrustLens] = (),
     ) -> tuple[list[int], dict[int, str], dict[int, bool]]:
         """Relevance-first ranking with Wikipedia/reference protection against RoBERTa false flags."""
         if not eligible_ids:
@@ -689,6 +760,16 @@ class MeridianSearchEngine:
                         p_min_map[did] = p_min
                         radar_map[did] = float(rad_s[idx])
 
+        lens_res = (
+            score_domains_with_lenses_rust(
+                [docs_map[did].domain for did in eligible_ids],
+                bookmarks=bm_set,
+                active_lenses=active_lenses,
+            )
+            if (active_lenses or bm_set)
+            else None
+        )
+
         scored: list[tuple[float, int]] = []
         for rank, did in enumerate(eligible_ids):
             d = docs_map[did]
@@ -709,12 +790,26 @@ class MeridianSearchEngine:
             score += freshness_adjustment(pub_year, source=d.source, prefer_recent=prefer_recent)
             if inj_map[did]:
                 score -= 1.0
+            slop_flagged = False
             if use_ai_shield and did in p_min_map:
                 p_min = p_min_map[did]
                 radar = radar_map[did]
                 if (p_min < -2.0 and radar < -1.0) or (float(d.authority) < 0.4 and p_min < -4.5):
+                    slop_flagged = True
                     score -= 0.55
-            if _normalize_domain(d.domain) in bm_set and not inj_map[did]:
+            norm_dom = _normalize_domain(d.domain)
+            is_clean = (not inj_map[did]) and (not slop_flagged)
+            if lens_res is not None and is_clean:
+                dom_sc = float(lens_res.domain_scores.get(norm_dom, 0.0))
+                if active_lenses:
+                    score += 0.22 * dom_sc
+                elif norm_dom not in bm_set and dom_sc > 0.0:
+                    score += 0.12 * dom_sc
+                if float(d.authority) == 0.0 and lens_res.indie_boost > 0.0:
+                    score += lens_res.indie_boost
+            if lens_res is not None and norm_dom in lens_res.demoted_domains:
+                score -= 0.25
+            if norm_dom in bm_set and not inj_map[did]:
                 score += 0.15
             scored.append((score, did))
 
@@ -828,6 +923,7 @@ class MeridianSearchEngine:
                 indie_only=indie_only,
                 prefer_recent=prefer_recent,
                 bm_set=bm_set,
+                active_lenses=session.active_lenses,
             )
             ai_shield_ms = (time.perf_counter() - t_ai0) * 1000.0
             session.inj_map.update(block_inj)
@@ -866,21 +962,58 @@ class MeridianSearchEngine:
                 if did not in session.inj_map:
                     session.inj_map[did] = detect_prompt_injection_rust(docs_map[did].text)
 
-            if bm_set and ordered_ids:
+            active_lenses = session.active_lenses
+            if (bm_set or active_lenses) and ordered_ids:
                 safe_window = max(per_page + 8, 20)
-                bm_hits: list[int] = []
-                other_hits: list[int] = []
+                head_ids = ordered_ids[:safe_window]
                 tail_hits = ordered_ids[safe_window:]
-                for did in ordered_ids[:safe_window]:
-                    doc = docs_map.get(did)
-                    if doc is None:
-                        continue
-                    norm_dom = _normalize_domain(doc.domain)
-                    if norm_dom in bm_set and not session.inj_map.get(did, False):
-                        bm_hits.append(did)
-                    else:
-                        other_hits.append(did)
-                ordered_ids = bm_hits + other_hits + tail_hits
+                if active_lenses:
+                    lens_res = score_domains_with_lenses_rust(
+                        [docs_map[did].domain for did in head_ids if did in docs_map],
+                        bookmarks=bm_set,
+                        active_lenses=active_lenses,
+                    )
+                    ranked_head: list[tuple[tuple[int, int, float, int], int]] = []
+                    for pos, did in enumerate(head_ids):
+                        doc = docs_map.get(did)
+                        if doc is None:
+                            continue
+                        nd = _normalize_domain(doc.domain)
+                        is_inj = bool(session.inj_map.get(did, False))
+                        is_bm = (nd in bm_set) and not is_inj
+                        dom_sc = 0.0 if is_inj else float(lens_res.domain_scores.get(nd, 0.0))
+                        indie_sc = (
+                            float(lens_res.indie_boost)
+                            if (float(doc.authority) == 0.0 and not is_inj)
+                            else 0.0
+                        )
+                        demote_sc = 0.5 if nd in lens_res.demoted_domains else 0.0
+                        ranked_head.append(
+                            (
+                                (
+                                    0 if not is_inj else -1,
+                                    1 if is_bm else 0,
+                                    round(dom_sc + indie_sc - demote_sc, 4),
+                                    -pos,
+                                ),
+                                did,
+                            )
+                        )
+                    ranked_head.sort(key=lambda pair: pair[0], reverse=True)
+                    ordered_ids = [did for _, did in ranked_head] + tail_hits
+                else:
+                    bm_hits: list[int] = []
+                    other_hits: list[int] = []
+                    for did in head_ids:
+                        doc = docs_map.get(did)
+                        if doc is None:
+                            continue
+                        norm_dom = _normalize_domain(doc.domain)
+                        if norm_dom in bm_set and not session.inj_map.get(did, False):
+                            bm_hits.append(did)
+                        else:
+                            other_hits.append(did)
+                    ordered_ids = bm_hits + other_hits + tail_hits
 
         for did in ordered_ids:
             if did in session.seen_doc_ids:
@@ -901,7 +1034,9 @@ class MeridianSearchEngine:
         prefer_recent: bool,
         verify_links: bool,
         bm_set: set[str],
+        active_lenses: Sequence[TrustLens] = (),
     ) -> tuple[_QuerySession, bool, float, float]:
+        lens_sig = tuple((ln.id, round(ln.weight, 3)) for ln in active_lenses)
         cache_key = (
             clean_q,
             bool(use_ai_shield),
@@ -909,6 +1044,7 @@ class MeridianSearchEngine:
             bool(prefer_recent),
             bool(verify_links),
             tuple(sorted(bm_set)),
+            lens_sig,
         )
         with self._qcache_lock:
             cached = self._query_cache.get(cache_key)
@@ -947,7 +1083,11 @@ class MeridianSearchEngine:
         if isinstance(self.index, SwarmMeridianIndex):
             swarm_snapshot = dict(self.index.last_query_telemetry)
 
-        new_session = _QuerySession(raw_candidate_ids=candidate_ids, swarm_info=swarm_snapshot)
+        new_session = _QuerySession(
+            raw_candidate_ids=candidate_ids,
+            swarm_info=swarm_snapshot,
+            active_lenses=list(active_lenses),
+        )
         with self._qcache_lock:
             existing = self._query_cache.get(cache_key)
             if existing is not None:
@@ -1022,6 +1162,7 @@ class MeridianSearchEngine:
         indie_only: bool = False,
         prefer_recent: bool = False,
         verify_links: bool | None = None,
+        lenses: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         clean_q = query.strip()
         if not clean_q:
@@ -1041,6 +1182,7 @@ class MeridianSearchEngine:
 
         t_total0 = time.perf_counter()
         bm_set = set(self.list_bookmarks())
+        active_lenses = self._lens_store.get_active_lenses(override_ids=lenses)
         session, cache_hit, embed_ms, rust_search_ms = self._get_or_create_query_session(
             clean_q,
             use_ai_shield=use_ai_shield,
@@ -1048,6 +1190,7 @@ class MeridianSearchEngine:
             prefer_recent=prefer_recent,
             verify_links=eff_verify_links,
             bm_set=bm_set,
+            active_lenses=active_lenses,
         )
 
         ai_shield_ms = 0.0
@@ -1120,6 +1263,18 @@ class MeridianSearchEngine:
             pub_year = extract_published_year(
                 doc.url, doc.text, source=doc.source, published_ts=doc.published_ts
             )
+            inj_flag = inj_snapshot.get(
+                doc.doc_id, detect_prompt_injection_rust(doc.text)
+            )
+            matched_lenses = (
+                [
+                    lens.name
+                    for lens in active_lenses
+                    if domain_matches_lens(norm_dom, lens)
+                ]
+                if not inj_flag
+                else []
+            )
             results.append(
                 {
                     "rank": start + idx + 1,
@@ -1136,10 +1291,9 @@ class MeridianSearchEngine:
                     ),
                     "is_indie": float(doc.authority) == 0.0,
                     "is_bookmarked": norm_dom in bm_set,
+                    "matched_lenses": matched_lenses,
                     "originality_score": round(self._get_mdl(doc.doc_id), 3),
-                    "injection_flagged": inj_snapshot.get(
-                        doc.doc_id, detect_prompt_injection_rust(doc.text)
-                    ),
+                    "injection_flagged": inj_flag,
                 }
             )
 
@@ -1186,6 +1340,9 @@ class MeridianSearchEngine:
             "hot_deltas_count": (
                 self._hot_delta_store.count() if self._hot_delta_store is not None else 0
             ),
+            "active_lenses": [
+                {"id": ln.id, "name": ln.name, "weight": ln.weight} for ln in active_lenses
+            ],
             "timings": {
                 "embed_ms": round(embed_ms, 2),
                 "rust_search_ms": round(rust_search_ms, 2),
@@ -1199,6 +1356,45 @@ class MeridianSearchEngine:
             payload["swarm"] = dict(session.swarm_info)
         return payload
 
+    def synthesize(
+        self,
+        query: str,
+        *,
+        results: Sequence[dict[str, Any]] | None = None,
+        followup: str | None = None,
+        max_sources: int = 5,
+        top_k: int = 8,
+        use_ai_shield: bool = True,
+        indie_only: bool = False,
+        prefer_recent: bool = False,
+        verify_links: bool | None = None,
+        lenses: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Generate a private cited AI answer from top verified search results."""
+        clean_q = query.strip()
+        if not clean_q:
+            raise ValueError("Search query cannot be empty")
+        if results is None:
+            search_res = self.search(
+                clean_q,
+                top_k=max(1, min(int(top_k), 12)),
+                page=1,
+                use_ai_shield=use_ai_shield,
+                indie_only=indie_only,
+                prefer_recent=prefer_recent,
+                verify_links=verify_links,
+                lenses=lenses,
+            )
+            source_items = list(search_res.get("results") or [])
+        else:
+            source_items = list(results)
+        return self._synthesizer.synthesize(
+            clean_q,
+            source_items,
+            followup=followup,
+            max_sources=max_sources,
+        )
+
     def status(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "corpus": self.corpus_label,
@@ -1210,6 +1406,11 @@ class MeridianSearchEngine:
             "warmup_state": self._warmup_state,
             "warmup_error": self._warmup_error,
             "bookmarks": self.list_bookmarks(),
+            "active_lenses": [
+                {"id": ln.id, "name": ln.name, "weight": ln.weight}
+                for ln in self._lens_store.get_active_lenses()
+            ],
+            "synthesizer": self._synthesizer.status_info(),
             "hot_deltas_count": (
                 self._hot_delta_store.count() if self._hot_delta_store is not None else 0
             ),
@@ -1228,6 +1429,7 @@ class MeridianSearchEngine:
 
     def close(self) -> None:
         self._clear_query_cache()
+        self._synthesizer.close()
         if isinstance(self.index, (ShardedMeridianIndex, SwarmMeridianIndex)):
             self.index.close()
         if self._hot_delta_store is not None:

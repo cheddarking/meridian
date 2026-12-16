@@ -180,6 +180,8 @@ def test_mcp_jsonrpc_stdio_protocol(tmp_path: Path) -> None:
             "meridian_bookmark_domain",
             "meridian_status",
             "meridian_crawl_fresh",
+            "meridian_manage_lenses",
+            "meridian_synthesize",
         }
 
         call_resp = handler.handle_request(

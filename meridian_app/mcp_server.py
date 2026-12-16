@@ -50,6 +50,50 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                     "type": "boolean",
                     "description": "Check whether result URLs are live online and hide broken/dead pages.",
                 },
+                "lenses": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of Trust Lens IDs to activate for this query.",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "meridian_manage_lenses",
+        "description": (
+            "List, enable, disable, adjust weight, import, export, or delete shareable Trust Lenses."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "enable", "disable", "set_weight", "import", "export", "delete"],
+                    "description": "Trust lens action to execute.",
+                },
+                "lens_id": {"type": "string", "description": "Target lens ID (or 'personal' for export)."},
+                "weight": {"type": "number", "description": "Optional ranking weight between 0.1 and 3.0."},
+                "lens_json": {"type": "object", "description": "Shareable meridian-lens/v1 payload to import."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "meridian_synthesize",
+        "description": (
+            "Generate a private cited summary from Meridian search results on-device (with prompt-injection filtering)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Question to synthesize from verified pages."},
+                "followup": {"type": "string", "description": "Optional follow-up question."},
+                "max_sources": {"type": "integer", "description": "Max verified sources (1-8, default 5).", "default": 5},
+                "use_ai_shield": {"type": "boolean", "default": True},
+                "indie_only": {"type": "boolean", "default": False},
+                "prefer_recent": {"type": "boolean", "default": False},
+                "lenses": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["query"],
         },
@@ -149,6 +193,9 @@ class McpProtocolHandler:
                     return self._error(req_id, -32602, "`query` must be a non-empty string")
                 raw_vl = args.get("verify_links")
                 raw_page = args.get("page", 1)
+                raw_lenses = args.get("lenses")
+                if raw_lenses is not None and not isinstance(raw_lenses, list):
+                    return self._error(req_id, -32602, "`lenses` must be a list of lens IDs")
                 payload = self.engine.search(
                     query,
                     top_k=int(args.get("top_k", 10)),
@@ -157,6 +204,57 @@ class McpProtocolHandler:
                     indie_only=bool(args.get("indie_only", False)),
                     prefer_recent=bool(args.get("prefer_recent", False)),
                     verify_links=None if raw_vl is None else bool(raw_vl),
+                    lenses=[str(x) for x in raw_lenses] if isinstance(raw_lenses, list) else None,
+                )
+            elif name == "meridian_manage_lenses":
+                action = str(args.get("action") or "").strip().lower()
+                lens_id = str(args.get("lens_id") or "").strip()
+                if action == "list":
+                    payload = {"lenses": self.engine.list_lenses()}
+                elif action in ("enable", "disable"):
+                    if not lens_id:
+                        return self._error(req_id, -32602, "`lens_id` is required")
+                    payload = {
+                        "lenses": self.engine.update_lens(lens_id, enabled=(action == "enable"))
+                    }
+                elif action == "set_weight":
+                    if not lens_id or args.get("weight") is None:
+                        return self._error(req_id, -32602, "`lens_id` and `weight` are required")
+                    payload = {
+                        "lenses": self.engine.update_lens(lens_id, weight=float(args["weight"]))
+                    }
+                elif action == "export":
+                    payload = self.engine.export_lens(lens_id or None)
+                elif action == "import":
+                    raw_obj = args.get("lens_json")
+                    if isinstance(raw_obj, str):
+                        raw_obj = json.loads(raw_obj)
+                    if not isinstance(raw_obj, dict):
+                        return self._error(req_id, -32602, "`lens_json` must be an object")
+                    imported = self.engine.import_lens(raw_obj)
+                    payload = {"lens": imported, "lenses": self.engine.list_lenses()}
+                elif action == "delete":
+                    if not lens_id:
+                        return self._error(req_id, -32602, "`lens_id` is required")
+                    payload = {"lenses": self.engine.delete_lens(lens_id)}
+                else:
+                    return self._error(req_id, -32602, f"Unsupported lens action: {action!r}")
+            elif name == "meridian_synthesize":
+                query = args.get("query", "")
+                if not isinstance(query, str) or not query.strip():
+                    return self._error(req_id, -32602, "`query` must be a non-empty string")
+                raw_lenses = args.get("lenses")
+                if raw_lenses is not None and not isinstance(raw_lenses, list):
+                    return self._error(req_id, -32602, "`lenses` must be a list of lens IDs")
+                raw_fu = args.get("followup")
+                payload = self.engine.synthesize(
+                    query,
+                    followup=raw_fu if isinstance(raw_fu, str) else None,
+                    max_sources=int(args.get("max_sources", 5)),
+                    use_ai_shield=bool(args.get("use_ai_shield", True)),
+                    indie_only=bool(args.get("indie_only", False)),
+                    prefer_recent=bool(args.get("prefer_recent", False)),
+                    lenses=[str(x) for x in raw_lenses] if isinstance(raw_lenses, list) else None,
                 )
             elif name == "meridian_crawl_fresh":
                 topic = args.get("topic")

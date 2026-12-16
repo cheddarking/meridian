@@ -99,6 +99,9 @@ uv run python scripts/run_local_swarm.py --corpus data/seed_10m --nodes 6 --repl
 
 # Or pull fresh live pages on a topic into hot_deltas.sqlite (with Rust PoW & robots/noindex checks)
 uv run python scripts/crawl_fresh.py --corpus data/seed_10m --topic "ovarian cancer research" --max-docs 12
+
+# Or activate a shareable Trust Lens and generate a cited Local AI Answer on your own machine
+uv run python scripts/search_demo.py "ovarian cancer research" --corpus data/seed_10m --prefer-recent --lens medical-evidence --top-k 5 --rerank --summarize
 ```
 
 ## Repository Structure
@@ -136,15 +139,23 @@ meridian/
 ├── meridian_app/
 │   ├── __init__.py
 │   ├── engine.py                             # Thread-safe warm search engine + Grassroots bookmark store
+│   ├── freshness.py                          # Publication-year extraction & Prefer Recent ranking helper
 │   ├── link_health.py                        # SSRF-safe parallel HTTP live link verifier + disk cache
+│   ├── live_crawl.py                         # Polite web/research crawler + Rust MWI1 PoW + hot_deltas.sqlite
 │   ├── mcp_server.py                         # Zero-dependency JSON-RPC 2.0 stdio MCP tool server
 │   ├── server.py                             # Local ThreadingHTTPServer serving UI & /api/* JSON endpoints
 │   ├── sharded_index.py                      # Tier-0B Semantic Atlas router + lazy multi-shard MRD2 builder/loader
+│   ├── swarm_index.py                        # HRW slice-replication router & MNET v1 2-hop onion transport
+│   ├── synthesizer.py                        # Private on-device Local AI cited answer synthesizer & injection guard
+│   ├── trust_lenses.py                       # Shareable meridian-lens/v1 Trust Lenses backed by Rust PPR
 │   ├── static/
-│   │   └── index.html                        # Private browser search UI (AI Shield, Indie & Live Link controls)
+│   │   └── index.html                        # Private browser UI (Trust Lenses, Local AI Answer, Live Crawl, AI Shield)
 │   └── tests/
 │       ├── test_app.py                       # Offline tests for engine, link health, XSS-safe UI, HTTP & MCP
-│       └── test_sharded.py                   # Offline tests for multi-slice atlas, lazy LRU cache & bootstrap
+│       ├── test_freshness_and_crawl.py       # Offline tests for publication freshness, Rust crawl FFI & delta RPC
+│       ├── test_lenses_and_synthesis.py      # Offline tests for Rust Trust Lenses & cited AI synthesis
+│       ├── test_sharded.py                   # Offline tests for multi-slice atlas, lazy LRU cache & bootstrap
+│       └── test_swarm.py                     # Multi-process meridian-node P2P swarm & failover integration test
 ├── oracle1/
 │   ├── __init__.py
 │   ├── corpus.py                             # Deterministic 4-archetype corpus + external JSONL/NPY loader
@@ -192,7 +203,9 @@ meridian/
     ├── build_real_corpus.py                  # Stream FineWeb-Edu + multi-family LLM slop + 256-d embeddings
     ├── build_seed_corpus.py                  # Resumable 1M clean Wikipedia + FineWeb-Edu SQLite + MRD2 builder
     ├── build_sharded_seed.py                 # Disk-safe 10M multi-slice Wikipedia + 2025 HTTPS Atlas builder
-    └── search_demo.py                        # Local CLI search powered by Rust meridian-compress (+ --rerank)
+    ├── crawl_fresh.py                        # Live polite web & scholarly crawler pushing MWI1 hot deltas
+    ├── run_local_swarm.py                    # Launch N meridian-node P2P daemons + 2-hop encrypted browser UI
+    └── search_demo.py                        # Local CLI search powered by Rust engines (+ --lens, --summarize)
 ```
 
 - [Architecture & Protocol Research](docs/research/01-architecture-meridian.md)

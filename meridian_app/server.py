@@ -58,7 +58,8 @@ class _MeridianHandler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path in ("/", "/index.html"):
             body = self.server.index_html
             self.send_response(int(HTTPStatus.OK))
@@ -73,6 +74,18 @@ class _MeridianHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/bookmarks":
             self._send_json(HTTPStatus.OK, {"bookmarks": self.server.engine.list_bookmarks()})
+            return
+        if path == "/api/lenses":
+            self._send_json(HTTPStatus.OK, {"lenses": self.server.engine.list_lenses()})
+            return
+        if path == "/api/lenses/export":
+            try:
+                qs = parse_qs(parsed.query)
+                lens_id = qs.get("id", [""])[0] or None
+                exported = self.server.engine.export_lens(lens_id)
+                self._send_json(HTTPStatus.OK, exported)
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -95,6 +108,12 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                 prefer_recent = bool(body.get("prefer_recent", False))
                 raw_vl = body.get("verify_links")
                 verify_links = None if raw_vl is None else bool(raw_vl)
+                raw_lenses = body.get("lenses")
+                if raw_lenses is not None and not isinstance(raw_lenses, list):
+                    raise ValueError("`lenses` must be a list of lens IDs")
+                lenses = (
+                    [str(x) for x in raw_lenses] if isinstance(raw_lenses, list) else None
+                )
                 res = self.server.engine.search(
                     query,
                     top_k=top_k,
@@ -104,8 +123,43 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                     indie_only=indie_only,
                     prefer_recent=prefer_recent,
                     verify_links=verify_links,
+                    lenses=lenses,
                 )
                 self._send_json(HTTPStatus.OK, res)
+                return
+
+            if path == "/api/synthesize":
+                query = body.get("query")
+                if not isinstance(query, str) or not query.strip():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query cannot be empty"})
+                    return
+                raw_results = body.get("results")
+                if raw_results is not None and not isinstance(raw_results, list):
+                    raise ValueError("`results` must be a list")
+                raw_followup = body.get("followup")
+                followup = raw_followup if isinstance(raw_followup, str) else None
+                raw_max = body.get("max_sources")
+                max_sources = 5 if raw_max is None else int(raw_max)
+                raw_vl = body.get("verify_links")
+                verify_links = None if raw_vl is None else bool(raw_vl)
+                raw_lenses = body.get("lenses")
+                if raw_lenses is not None and not isinstance(raw_lenses, list):
+                    raise ValueError("`lenses` must be a list of lens IDs")
+                lenses = (
+                    [str(x) for x in raw_lenses] if isinstance(raw_lenses, list) else None
+                )
+                synth = self.server.engine.synthesize(
+                    query,
+                    results=raw_results,
+                    followup=followup,
+                    max_sources=max_sources,
+                    use_ai_shield=bool(body.get("use_ai_shield", True)),
+                    indie_only=bool(body.get("indie_only", False)),
+                    prefer_recent=bool(body.get("prefer_recent", False)),
+                    verify_links=verify_links,
+                    lenses=lenses,
+                )
+                self._send_json(HTTPStatus.OK, synth)
                 return
 
             if path == "/api/crawl":
@@ -141,12 +195,78 @@ class _MeridianHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"bookmarks": updated})
                 return
 
+            if path == "/api/lenses":
+                if "id" in body and not bool(body.get("create", False)):
+                    lens_id = str(body.get("id") or "").strip()
+                    if not lens_id:
+                        raise ValueError("Lens `id` cannot be empty")
+                    enabled = body.get("enabled")
+                    weight = body.get("weight")
+                    updated = self.server.engine.update_lens(
+                        lens_id,
+                        enabled=None if enabled is None else bool(enabled),
+                        weight=None if weight is None else float(weight),
+                    )
+                    self._send_json(HTTPStatus.OK, {"lenses": updated})
+                    return
+                raw_domains = body.get("domains") or []
+                domains = (
+                    [s.strip() for s in raw_domains.split(",") if s.strip()]
+                    if isinstance(raw_domains, str)
+                    else list(raw_domains)
+                )
+                raw_suffixes = body.get("suffixes") or []
+                suffixes = (
+                    [s.strip() for s in raw_suffixes.split(",") if s.strip()]
+                    if isinstance(raw_suffixes, str)
+                    else list(raw_suffixes)
+                )
+                created = self.server.engine.create_lens(
+                    str(body.get("name") or ""),
+                    domains=domains,
+                    description=str(body.get("description") or ""),
+                    suffixes=suffixes,
+                    prefer_indie=bool(body.get("prefer_indie", False)),
+                    weight=float(body.get("weight", 1.0)),
+                    author=str(body.get("author") or "You"),
+                    enabled=bool(body.get("enabled", True)),
+                )
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"lens": created, "lenses": self.server.engine.list_lenses()},
+                )
+                return
+
+            if path == "/api/lenses/import":
+                imported = self.server.engine.import_lens(body)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"lens": imported, "lenses": self.server.engine.list_lenses()},
+                )
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/api/lenses":
+            try:
+                qs = parse_qs(parsed.query)
+                lens_id = qs.get("id", [""])[0]
+                if not lens_id:
+                    body = self._read_json_body()
+                    raw_id = body.get("id", "")
+                    lens_id = raw_id if isinstance(raw_id, str) else ""
+                if not lens_id.strip():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Lens `id` cannot be empty"})
+                    return
+                updated = self.server.engine.delete_lens(lens_id)
+                self._send_json(HTTPStatus.OK, {"lenses": updated})
+            except (ValueError, json.JSONDecodeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
         if parsed.path != "/api/bookmarks":
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
