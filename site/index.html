@@ -3,283 +3,354 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian Documentation — P2P Semantic Web Search</title>
-  <meta name="description" content="Install, configure, and run Meridian: open-source peer-to-peer semantic web search in Rust and Python (~80 bytes/page), with MCP tools for AI coding agents." />
+  <title>Meridian — Web Search That Fits on Your Computer</title>
+  <meta name="description" content="Meridian is an open-source peer-to-peer search engine written in Rust and Python. It shrinks pages to ~80 bytes each, runs across computers over encrypted hops, filters AI SEO spam locally, and wires straight into Claude Code and Codex." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#overview">
-      <span>Meridian</span>
-      <span class="badge">v0.1.0-alpha · MIT</span>
-    </a>
-    <nav class="topbar-links" aria-label="Primary links">
-      <a href="#ai-agent-install">AI Agent Setup</a>
-      <a href="#quickstart">Quickstart</a>
-      <a href="#p2p">Multi-Computer P2P</a>
-      <a href="#publish">Publish a Site</a>
-      <a href="https://github.com/cheddarking/meridian" target="_blank" rel="noopener noreferrer">GitHub</a>
-    </nav>
-    <button id="menuBtn" class="menu-btn" type="button" aria-expanded="false" aria-controls="sidebar">Menu</button>
+  <div class="progress-track" aria-hidden="true">
+    <div id="readProgress" class="progress-bar"></div>
+  </div>
+
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand-lockup" href="#top">
+        <span class="brand-name">Meridian</span>
+        <span class="edition-note">v0.1.0-alpha · MIT Open Source</span>
+      </a>
+      <nav class="top-nav" aria-label="Primary links">
+        <a href="#chapter-2">Start in 2 Minutes</a>
+        <a href="#chapter-3">Peer Swarm</a>
+        <a href="#chapter-4">Trust Lenses</a>
+        <a href="#chapter-5">Publish a Site</a>
+        <a href="https://github.com/cheddarking/meridian" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <button id="menuBtn" class="menu-btn" type="button" aria-expanded="false" aria-controls="toc">Contents</button>
+    </div>
   </header>
 
-  <div class="layout">
-    <aside id="sidebar" class="sidebar" aria-label="Documentation navigation">
-      <div class="sidebar-group">Start</div>
-      <a href="#overview" class="active">Overview</a>
-      <a href="#ai-agent-install">Install with Your AI Agent</a>
-      <a href="#quickstart">2-Minute Quickstart</a>
+  <section id="top" class="hero">
+    <p class="kicker">Open-Source Peer-to-Peer Search</p>
+    <h1>Web search small enough to live on your own computer.</h1>
+    <p class="standfirst">
+      Searching the internet usually relies on companies with giant warehouses of servers, paid search APIs, and tracking cookies. Meridian shrinks web pages down to roughly 80 bytes apiece so ordinary laptops can store, share, and rank search results directly, with built-in AI spam protection and one-prompt setup for Claude Code and Codex.
+    </p>
 
-      <div class="sidebar-group">Core Engine</div>
-      <a href="#how-it-works">How Meridian Works</a>
-      <a href="#trust-and-ai">Trust Lenses &amp; Local AI</a>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#chapter-2">Start in Two Minutes</a>
+      <a class="btn btn-secondary" href="#agent-prompt">Install with Your AI Agent</a>
+      <a class="btn btn-secondary" href="https://github.com/cheddarking/meridian" target="_blank" rel="noopener noreferrer">Browse Code on GitHub</a>
+    </div>
 
-      <div class="sidebar-group">Network &amp; Publishing</div>
-      <a href="#p2p">Connect Computers &amp; Docker</a>
-      <a href="#publish">Publish /.well-known/webindex</a>
+    <figure class="hero-figure">
+      <div class="figure-mat">
+        <img src="assets/hero-meridian.jpg" alt="Illustrated meridian globe connecting coastal lighthouses, neighborhood bookshops, and reading desks" />
+      </div>
+      <figcaption>Meridian connects personal computers, libraries, and independent websites without passing every question through a central search company.</figcaption>
+    </figure>
 
-      <div class="sidebar-group">Reference</div>
-      <a href="#cli-mcp">CLI &amp; MCP Tools</a>
-      <a href="#alpha-status">Alpha Status &amp; Contributing</a>
+    <div class="stat-strip">
+      <div class="stat-cell">
+        <div class="stat-num">80.52 B</div>
+        <div class="stat-desc">Average index record per page across 10M pages</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-num">&lt; 10 ms</div>
+        <div class="stat-desc">Warm Rust search across 16 slices</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-num">2 Hops</div>
+        <div class="stat-desc">Encrypted onion routing between peers</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-num">MIT</div>
+        <div class="stat-desc">Zero-dependency Rust crates, free to fork</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="reader-grid">
+    <aside id="toc" class="toc" aria-label="Chapters">
+      <p class="toc-heading">In This Guide</p>
+      <a href="#chapter-1" class="active">I. Shrinking the Web to 80 Bytes</a>
+      <a href="#chapter-2">II. Begin in Two Minutes</a>
+      <a href="#chapter-3">III. Searching Together Privately</a>
+      <a href="#chapter-4">IV. Your Own Trust Lenses</a>
+      <a href="#chapter-5">V. Publish Directly from Your Site</a>
+      <a href="#chapter-6">VI. Reference &amp; Alpha Notes</a>
     </aside>
 
-    <main class="content">
-      <section id="overview">
-        <h1>Meridian Documentation</h1>
-        <p class="lead">
-          Open-source peer-to-peer semantic web search written in Rust and Python. Meridian compresses web pages to roughly 80 bytes per page, runs across multiple computers over encrypted onion routes, and connects directly to AI coding agents over MCP.
+    <main class="article">
+      <section id="chapter-1" class="chapter">
+        <div class="chapter-num">Chapter I</div>
+        <h2>How do you fit ten million pages into 805 megabytes?</h2>
+        <p class="dropcap">
+          Old search engines save copies of almost every webpage they find. That single choice makes search expensive: only a handful of companies can afford to store petabytes of text and update it every day. Meridian takes a simpler path. It leaves full articles on their original websites and keeps only compact pointers (around 80 bytes per page) capturing what each page is about, its URL, and its rare words.
         </p>
 
-        <div class="stat-row">
-          <div class="stat-card">
-            <div class="stat-value">80.52 B</div>
-            <div class="stat-label">Verified average per page across 10,000,000 pages</div>
+        <figure class="figure-card">
+          <div class="figure-mat">
+            <img src="assets/compression-diagram.jpg" alt="Stacks of books and papers passing through a prism lens into small colorful geometric tiles" loading="lazy" />
           </div>
-          <div class="stat-card">
-            <div class="stat-value">5 Crates</div>
-            <div class="stat-label">Zero external Rust dependencies</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">2-Hop</div>
-            <div class="stat-label">Encrypted MNET onion routing</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">MIT</div>
-            <div class="stat-label">Open source, self-hosted or swarm</div>
-          </div>
-        </div>
+          <figcaption>Heavy web pages stay on their own servers. Inside Meridian, five zero-dependency Rust libraries distill each page into binary coordinates and compact bit-filters.</figcaption>
+        </figure>
 
         <p>
-          Full repository: <a href="https://github.com/cheddarking/meridian" target="_blank" rel="noopener noreferrer">github.com/cheddarking/meridian</a>.
-          Machine-readable guides for AI agents live in <a href="https://github.com/cheddarking/meridian/blob/main/AGENT_INSTALL.md" target="_blank" rel="noopener noreferrer">AGENT_INSTALL.md</a>, <a href="https://github.com/cheddarking/meridian/blob/main/skills/meridian/SKILL.md" target="_blank" rel="noopener noreferrer">skills/meridian/SKILL.md</a>, and <a href="https://github.com/cheddarking/meridian/blob/main/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>.
+          We tested this design on <strong>10,000,000 real web and Wikipedia pages</strong> spanning more than 1.1 million websites. Divided into 16 topic slices, the entire searchable index takes <strong>805 MB total (80.523 bytes per page)</strong>. That easily fits on a modest laptop SSD or splits cleanly into 50 MB slices across friends' machines.
         </p>
+
+        <div class="diagram-card">
+          <svg viewBox="0 0 760 190" role="img" aria-label="Four storage tiers in Meridian from domain graph to live origin pages">
+            <rect x="8" y="22" width="168" height="142" rx="10" fill="#f2ece1" stroke="#c7bba4" />
+            <text x="22" y="48" font-family="Georgia, serif" font-size="14" font-weight="bold" fill="#c2492d">Tier 0A · Link Map</text>
+            <text x="22" y="72" font-family="sans-serif" font-size="12" fill="#181a1f">Active domain graph</text>
+            <text x="22" y="92" font-family="sans-serif" font-size="12" fill="#4e525c">~1–2 GB in RAM</text>
+            <text x="22" y="138" font-family="sans-serif" font-size="11" fill="#1f4e6d">Scores trust paths</text>
+
+            <path d="M180 93 L196 93" stroke="#1f4e6d" stroke-width="2" />
+            <polygon points="196,88 204,93 196,98" fill="#1f4e6d" />
+
+            <rect x="206" y="22" width="168" height="142" rx="10" fill="#f2ece1" stroke="#c7bba4" />
+            <text x="220" y="48" font-family="Georgia, serif" font-size="14" font-weight="bold" fill="#1f4e6d">Tier 0B · Topic Map</text>
+            <text x="220" y="72" font-family="sans-serif" font-size="12" fill="#181a1f">16+ slice centers</text>
+            <text x="220" y="92" font-family="sans-serif" font-size="12" fill="#4e525c">Tiny atlas on disk</text>
+            <text x="220" y="138" font-family="sans-serif" font-size="11" fill="#1f4e6d">Picks top 2–3 slices</text>
+
+            <path d="M378 93 L394 93" stroke="#1f4e6d" stroke-width="2" />
+            <polygon points="394,88 402,93 394,98" fill="#1f4e6d" />
+
+            <rect x="404" y="22" width="168" height="142" rx="10" fill="#fae9e4" stroke="#c2492d" />
+            <text x="418" y="48" font-family="Georgia, serif" font-size="14" font-weight="bold" fill="#c2492d">Tier 1 · Search Index</text>
+            <text x="418" y="72" font-family="sans-serif" font-size="12" fill="#181a1f">Sharded MRD2 slices</text>
+            <text x="418" y="92" font-family="sans-serif" font-size="12" fill="#4e525c">~80.5 B/page total</text>
+            <text x="418" y="138" font-family="sans-serif" font-size="11" fill="#c2492d">Shared across P2P swarm</text>
+
+            <path d="M576 93 L592 93" stroke="#1f4e6d" stroke-width="2" />
+            <polygon points="592,88 600,93 592,98" fill="#1f4e6d" />
+
+            <rect x="602" y="22" width="150" height="142" rx="10" fill="#e6eff5" stroke="#1f4e6d" />
+            <text x="616" y="48" font-family="Georgia, serif" font-size="14" font-weight="bold" fill="#1f4e6d">Tier 2 · Live Web</text>
+            <text x="616" y="72" font-family="sans-serif" font-size="12" fill="#181a1f">Original HTML</text>
+            <text x="616" y="92" font-family="sans-serif" font-size="12" fill="#4e525c">0 bytes stored</text>
+            <text x="616" y="138" font-family="sans-serif" font-size="11" fill="#1f4e6d">Checked on click</text>
+          </svg>
+          <p class="diagram-caption">Only the topic slice you need is searched, and dead links are verified live right before results appear.</p>
+        </div>
+
+        <blockquote class="pull-quote">
+          You do not need an entire web archive on one machine. Every slice sits cleanly on disk, and your query only touches the two or three slices matching your question.
+        </blockquote>
       </section>
 
-      <section id="ai-agent-install">
-        <h2>Install in One Prompt with Your AI Agent</h2>
+      <section id="chapter-2" class="chapter">
+        <div class="chapter-num">Chapter II</div>
+        <h2>Get running in two minutes (even if you hate terminals)</h2>
         <p>
-          If you use <strong>Claude Code</strong>, <strong>Codex CLI</strong>, <strong>Cursor</strong>, <strong>OpenCode</strong>, or <strong>Antigravity</strong>, paste this prompt into your agent. It installs the Rust engines, builds a starter search index, verifies retrieval, and writes your MCP configuration with exact paths.
+          You need <a href="https://rustup.rs" target="_blank" rel="noopener noreferrer">Rust (<code>cargo</code>)</a>, Python 3.12, and <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener noreferrer"><code>uv</code></a> installed. Meridian runs on Linux, macOS, and Windows. Pick whichever setup fits you best:
         </p>
-        <div class="code-wrap">
-          <pre><code>Clone https://github.com/cheddarking/meridian, follow AGENT_INSTALL.md to build the Rust engines and a starter search index, verify it with `meridian doctor --json`, and connect Meridian as my local MCP search tool.</code></pre>
-        </div>
 
-        <h3>Configure MCP Directly</h3>
-        <p>Once installed, run the matching command for your assistant. Pass <code>--apply</code> to merge Meridian cleanly into an existing config file without overwriting other tools.</p>
-        <div class="code-wrap">
-          <pre><code>uv run meridian setup-agent --client claude-code --apply
+        <div id="agent-prompt" class="two-col">
+          <div class="choice-card">
+            <h3>1. Ask your AI assistant</h3>
+            <p>If you use <strong>Claude Code</strong>, <strong>Codex</strong>, or <strong>Cursor</strong>, paste this sentence. Your assistant compiles the Rust libraries, creates a starter search index, checks health, and connects Meridian over MCP.</p>
+            <div class="code-wrap">
+              <pre class="prompt-pre">Clone https://github.com/cheddarking/meridian, follow AGENT_INSTALL.md to build the Rust engines and a starter search index, verify it with `meridian doctor --json`, and connect Meridian as my local MCP search tool.</pre>
+            </div>
+            <p>Already cloned it? Connect an assistant anytime:</p>
+            <div class="code-wrap">
+              <pre><code>uv run meridian setup-agent --client claude-code --apply
 uv run meridian setup-agent --client codex --apply
-uv run meridian setup-agent --client cursor --apply
-uv run meridian setup-agent --client claude-desktop --apply</code></pre>
-        </div>
-        <p>Omit <code>--apply</code> and add <code>--json</code> to inspect the exact generated command and target file path before making changes.</p>
-      </section>
+uv run meridian setup-agent --client cursor --apply</code></pre>
+            </div>
+          </div>
 
-      <section id="quickstart">
-        <h2>2-Minute Quickstart (Fresh Clone)</h2>
-        <p>Requirements: <a href="https://rustup.rs" target="_blank" rel="noopener noreferrer">Rust (<code>cargo</code>)</a>, Python 3.12, and <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener noreferrer"><code>uv</code></a>. Works on Linux, macOS, and Windows (WSL or native).</p>
-        <div class="code-wrap">
-          <pre><code>git clone https://github.com/cheddarking/meridian.git
+          <div class="choice-card">
+            <h3>2. Run four commands yourself</h3>
+            <p>This compiles Meridian locally, builds a small starter search atlas in <code>data/demo</code>, and opens the browser interface at <a href="http://127.0.0.1:8787" target="_blank" rel="noopener noreferrer">http://127.0.0.1:8787</a>.</p>
+            <div class="code-wrap">
+              <pre><code>git clone https://github.com/cheddarking/meridian.git
 cd meridian
 ./scripts/install_meridian.sh --with-demo
-uv run meridian doctor --json
 uv run meridian start --port 8787</code></pre>
+            </div>
+            <p>Want zero external model downloads on an offline machine? Use <code>--offline-demo</code> instead of <code>--with-demo</code>, or search straight from your terminal:</p>
+            <div class="code-wrap">
+              <pre><code>uv run meridian search "how do black holes form" --no-verify-links --summarize</code></pre>
+            </div>
+          </div>
         </div>
+      </section>
+
+      <section id="chapter-3" class="chapter">
+        <div class="chapter-num">Chapter III</div>
+        <h2>How friends share an index without spying on each other</h2>
         <p>
-          Open <a href="http://127.0.0.1:8787" target="_blank" rel="noopener noreferrer">http://127.0.0.1:8787</a> in your browser, or run a terminal query:
+          As soon as your index grows beyond one machine, peer-to-peer search brings up a natural worry: if I ask a stranger's computer to search my question, won't they read my search history?
         </p>
+
+        <figure class="figure-card">
+          <div class="figure-mat">
+            <img src="assets/onion-swarm.jpg" alt="Sunlit ring of small library buildings and home desks passing folded terracotta and blue envelopes along dotted arcs" loading="lazy" />
+          </div>
+          <figcaption>No central hub sits in the middle. Computers wrap each query in two encrypted envelope layers and pass it around the circle.</figcaption>
+        </figure>
+
+        <p>
+          Meridian borrows a trick from onion routing. Before a search leaves your laptop, your client picks a relay friend at random and wraps your question inside two encrypted 2,048-byte packets (every packet looks the exact same size).
+        </p>
+
+        <div class="diagram-card">
+          <svg viewBox="0 0 760 155" role="img" aria-label="Two-hop encrypted onion query path from your computer through a relay to a slice host">
+            <rect x="12" y="24" width="205" height="106" rx="10" fill="#fae9e4" stroke="#c2492d" />
+            <text x="28" y="52" font-family="Georgia, serif" font-size="14" font-weight="bold" fill="#c2492d">1. Your Computer</text>
+            <text x="28" y="76" font-family="sans-serif" font-size="12" fill="#181a1f">Wraps 2 encrypted layers</text>
+            <text x="28" y="98" font-family="sans-serif" font-size="12" fill="#4e525c">Adds 1 decoy circuit</text>
+
+            <path d="M222 77 L268 77" stroke="#c2492d" stroke-width="2" stroke-dasharray="5 4" />
+            <polygon points="268,72 276,77 268,82" fill="#c2492d" />
+
+            <rect x="278" y="24" width="205" height="106" rx="10" fill="#f2ece1" stroke="#b6873c" />
+            <text x="294" y="52" font-family="Georgia, serif" font-size="14" font-weight="bold" fill="#8f6421">2. Relay Peer</text>
+            <text x="294" y="76" font-family="sans-serif" font-size="12" fill="#181a1f">Knows who asked</text>
+            <text x="294" y="98" font-family="sans-serif" font-size="12" fill="#4e525c">Cannot read the query</text>
+
+            <path d="M488 77 L534 77" stroke="#1f4e6d" stroke-width="2" stroke-dasharray="5 4" />
+            <polygon points="534,72 542,77 534,82" fill="#1f4e6d" />
+
+            <rect x="544" y="24" width="204" height="106" rx="10" fill="#e6eff5" stroke="#1f4e6d" />
+            <text x="560" y="52" font-family="Georgia, serif" font-size="14" font-weight="bold" fill="#1f4e6d">3. Slice Host</text>
+            <text x="560" y="76" font-family="sans-serif" font-size="12" fill="#181a1f">Searches compressed slice</text>
+            <text x="560" y="98" font-family="sans-serif" font-size="12" fill="#4e525c">Never learns who asked</text>
+          </svg>
+          <p class="diagram-caption">Each query travels through an intermediate relay so no single peer knows both your identity and your search words.</p>
+        </div>
+
+        <h3>Connect two computers or launch with Docker Compose</h3>
         <div class="code-wrap">
-          <pre><code>uv run meridian search "how do black holes form" --no-verify-links --summarize</code></pre>
+          <pre><code># Computer A: share topic slices 0-7 and get a meridian://peer/... invite link
+uv run meridian node --shards 0,1,2,3,4,5,6,7 --bind 0.0.0.0:9101 --advertise COMPUTER_A_IP:9101 --allow-public-relays
+
+# Computer B: join Computer A's peers automatically
+uv run meridian start --bootstrap http://COMPUTER_A_IP:8787
+
+# Or spin up a 3-node peer swarm + UI locally with Docker (when ./data has an index)
+docker compose up -d</code></pre>
         </div>
-        <p>
-          In offline sandboxes or CI runners without HuggingFace access, pass <code>--offline-demo</code> to <code>install_meridian.sh</code> or run <code>uv run meridian init --demo --offline</code> to build a 256-d deterministic starter index (<code>hash-demo-v1</code>) with zero model downloads.
-        </p>
+
+        <div class="note-box">
+          <strong>Safety note for public networks:</strong> Keep <code>meridian start</code> bound to <code>127.0.0.1</code> on personal machines, and generate fresh keys instead of reusing the local test keys inside <code>docker-compose.yml</code> if exposing nodes on the open internet. See <a href="https://github.com/cheddarking/meridian/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>.
+        </div>
       </section>
 
-      <section id="how-it-works">
-        <h2>How Meridian Works</h2>
+      <section id="chapter-4" class="chapter">
+        <div class="chapter-num">Chapter IV</div>
+        <h2>Choose your own Trust Lenses</h2>
         <p>
-          Storing full HTML copies of billions of web pages forces search into central data centers. Meridian keeps HTML at the origin websites and stores compact encrypted semantic coordinates across four storage tiers:
+          Web search today is flooded with automated SEO clones written purely to game ad clicks. Traditional search engines answer with hidden ranking rules you cannot inspect or change. Meridian puts three transparent filters on your own machine:
         </p>
-        <table>
-          <thead>
-            <tr>
-              <th>Layer</th>
-              <th>Contents</th>
-              <th>Size Budget</th>
-              <th>Where It Lives</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Tier 0A</td>
-              <td>Global domain link graph</td>
-              <td>~1–2 GB</td>
-              <td>Every node (RAM)</td>
-            </tr>
-            <tr>
-              <td>Tier 0B</td>
-              <td>Semantic topic slice centroids</td>
-              <td>~4–7 GB</td>
-              <td>Every node (local disk)</td>
-            </tr>
-            <tr>
-              <td>Tier 1</td>
-              <td>16+ sharded MRD2 binary semantic slices</td>
-              <td>~80.5 B/page</td>
-              <td>Split across P2P swarm or local NVMe</td>
-            </tr>
-            <tr>
-              <td>Tier 2</td>
-              <td>Full page text</td>
-              <td>0 B in index</td>
-              <td>Origin websites (checked on demand)</td>
-            </tr>
-          </tbody>
-        </table>
-        <p>
-          Five pure-Rust libraries handle every tight loop: <code>meridian-compress</code> (RaBitQ binary search + rare-token filters + MDL surprisal scoring), <code>meridian-net</code> (HRW slice placement + 2-hop ChaCha20-Poly1305 onion routing + Local PPR), <code>meridian-crawl</code> (<code>MWI1</code> signed capsules, <code>robots.txt</code>, crash-safe LSM deltas), <code>meridian-rank</code> (prompt-injection checks and Trust Lenses), and <code>meridian-eval</code> (CI test runner).
-        </p>
-      </section>
 
-      <section id="trust-and-ai">
-        <h2>Trust Lenses, AI Spam Shield, &amp; Local Answers</h2>
-        <p>
-          Instead of a secret ranking algorithm controlled by one company, Meridian moves ranking onto your own device:
-        </p>
+        <figure class="figure-card">
+          <div class="figure-mat">
+            <img src="assets/trust-lenses.jpg" alt="Three hand-crafted tinted magnifying glasses focusing on sharp botanical notebooks over faint gray static scraps" loading="lazy" />
+          </div>
+          <figcaption>Switch between curated Trust Lenses (medical research, reference encyclopedias, or independent engineering blogs) while leaving SEO noise blurred outside.</figcaption>
+        </figure>
+
         <ul>
-          <li><strong>AI Spam Shield:</strong> Small neural text detectors inspect 90-word multi-span windows from unfamiliar domains and demote synthetic SEO slop while protecting independent blogs with original prose (Track B).</li>
-          <li><strong>Composable Trust Lenses:</strong> Toggle or share portable JSON trust profiles (for example, medical research or indie engineering logs) backed by Personalized PageRank in Rust so link rings cannot game rankings.</li>
-          <li><strong>Cited Local AI Answers:</strong> Summarizes top verified pages locally on your own hardware, strips prompt-injection text before inference, and falls back cleanly to extractive citations on CPU-only machines.</li>
+          <li><strong>AI Spam Shield:</strong> Before showing unfamiliar domains, local neural detectors inspect 90-word windows across the text to catch mass-produced SEO filler while letting genuine small sites stand out.</li>
+          <li><strong>Shareable Trust Lenses:</strong> Turn on built-in lenses (or export and share your own JSON lens files) computed with Personalized PageRank in Rust so link farms cannot manipulate scores.</li>
+          <li><strong>Private Local AI Answers:</strong> Summarizes top verified results right on your computer with clickable inline citations (<code>[1]</code>, <code>[2]</code>), strips prompt-injection traps before running, and drops cleanly to extractive quotes when no GPU is present.</li>
         </ul>
       </section>
 
-      <section id="p2p">
-        <h2>Connect Multiple Computers &amp; Docker Compose</h2>
-        <p>Start a local 6-node encrypted swarm on one machine or connect separate hosts over LAN, WireGuard/Tailscale, or public servers:</p>
-        <div class="code-wrap">
-          <pre><code># Computer A: host semantic slices 0-7 and print a meridian://peer/... invite link
-uv run meridian node --shards 0,1,2,3,4,5,6,7 --bind 0.0.0.0:9101 --advertise COMPUTER_A_IP:9101 --allow-public-relays
-
-# Computer B: bootstrap directly from Computer A
-uv run meridian start --bootstrap http://COMPUTER_A_IP:8787
-
-# Or join one peer invite in an already-running UI
-uv run meridian join --target http://127.0.0.1:8787 --invite "meridian://peer/..."</code></pre>
-        </div>
-
-        <h3>3-Node Swarm with Docker Compose</h3>
-        <p>When you already have a built corpus under <code>./data/seed_10m</code> (verified against the 10M index), run 3 containerized Rust peer nodes plus the web UI:</p>
-        <div class="code-wrap">
-          <pre><code>docker compose up -d
-# Optional custom port if 8787 is already in use:
-MERIDIAN_WEB_PORT=8789 docker compose up -d
-docker compose down</code></pre>
-        </div>
-        <div class="callout warn">
-          <strong>Security note:</strong> The example peer keys in <code>docker-compose.yml</code> are strictly for local testing on your own host, and <code>meridian start</code> should stay bound to <code>127.0.0.1</code> unless placed behind an authenticated reverse proxy. See <a href="https://github.com/cheddarking/meridian/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a> before exposing any ports publicly.
-        </div>
-      </section>
-
-      <section id="publish">
-        <h2>Publish Your Website Directly (<code>/.well-known/webindex</code>)</h2>
+      <section id="chapter-5" class="chapter">
+        <div class="chapter-num">Chapter V</div>
+        <h2>Independent websites can publish straight to search</h2>
         <p>
-          Website owners do not need to wait for bots to scrape their site. Generate a small verified bundle from a folder of HTML or Markdown pages and serve it at <code>/.well-known/webindex</code>:
+          Small blogs, personal notebooks, and open-source project sites often disappear off search pages simply because crawlers skip them or rate limits block them. With Meridian, any site owner can generate a small verified file from their Markdown or HTML folder and host it at <code>/.well-known/webindex</code>:
         </p>
         <div class="code-wrap">
-          <pre><code># Build a signed MWI1 manifest from local HTML/Markdown pages
+          <pre><code># Turn local HTML or Markdown pages into a verified capsule
 uv run meridian publish --domain mysite.org --input ./site_docs --output ./site_docs/.well-known/webindex
 
-# Verify and ingest any site's capsule directly into your local index
+# Any Meridian user can fetch and verify that site's capsule directly
 uv run meridian crawl --webindex https://mysite.org/.well-known/webindex</code></pre>
         </div>
         <p>
-          Ingestion checks that the domain inside each signed <code>MWI1</code> capsule matches the origin domain, validates Hashcash proof-of-work and content hashes in Rust, blocks private IP ranges (SSRF protection), and drops hidden prompt-injection payloads.
+          Meridian checks that the domain inside each signed <code>MWI1</code> capsule matches the site hosting it, verifies its anti-spam proof-of-work in Rust, blocks private local IP tricks, and excludes prompt-injection text automatically.
         </p>
       </section>
 
-      <section id="cli-mcp">
-        <h2>CLI &amp; MCP Reference</h2>
+      <section id="chapter-6" class="chapter">
+        <div class="chapter-num">Chapter VI</div>
+        <h2>Quick Reference &amp; Honest Alpha Notes</h2>
+
         <table>
           <thead>
             <tr>
               <th>Command</th>
-              <th>Purpose</th>
+              <th>What It Does</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><code>meridian doctor [--json]</code></td>
-              <td>Check Rust libraries, Python, GPU, cached models, and active index.</td>
+              <td>Checks Rust libraries, Python, GPU, cached models, and active index.</td>
             </tr>
             <tr>
-              <td><code>meridian init --demo [--offline] [--json]</code></td>
-              <td>Build a ready-to-search starter atlas under <code>data/demo</code>.</td>
+              <td><code>meridian init --demo [--offline]</code></td>
+              <td>Creates a starter search index in <code>data/demo</code> in seconds.</td>
             </tr>
             <tr>
-              <td><code>meridian setup-agent --client &lt;name&gt; [--apply]</code></td>
-              <td>Generate or merge MCP config for Claude Code, Codex, Cursor, or Claude Desktop.</td>
+              <td><code>meridian setup-agent --client &lt;name&gt; --apply</code></td>
+              <td>Configures MCP for Claude Code, Codex, Cursor, or Claude Desktop safely.</td>
             </tr>
             <tr>
-              <td><code>meridian start [--bootstrap URL] [--port N]</code></td>
-              <td>Launch the browser UI and JSON API on <code>127.0.0.1</code>.</td>
+              <td><code>meridian start [--bootstrap URL]</code></td>
+              <td>Opens the browser search interface on <code>127.0.0.1:8787</code>.</td>
             </tr>
             <tr>
               <td><code>meridian swarm --nodes 6 --replicas 3</code></td>
-              <td>Spawn a local multi-process 2-hop onion swarm plus UI.</td>
+              <td>Runs a local 6-node 2-hop encrypted swarm with the UI.</td>
             </tr>
             <tr>
               <td><code>meridian node --shards 0,1,2</code></td>
-              <td>Run a standalone shard peer and print its <code>meridian://peer/...</code> invite.</td>
+              <td>Starts one peer host and prints a shareable <code>meridian://peer/...</code> link.</td>
             </tr>
             <tr>
-              <td><code>meridian join</code> / <code>meridian crawl</code> / <code>meridian publish</code></td>
-              <td>Join remote peers, fetch fresh pages or capsules, or mint your own <code>webindex</code>.</td>
+              <td><code>meridian join</code> / <code>crawl</code> / <code>publish</code></td>
+              <td>Joins peers, pulls fresh articles or capsules, or builds your site bundle.</td>
             </tr>
           </tbody>
         </table>
-        <p>
-          The stdio server (<code>uv run meridian mcp</code>) exposes 7 JSON-RPC 2.0 tools: <code>meridian_search</code>, <code>meridian_status</code>, <code>meridian_bookmarks</code>, <code>meridian_trust_lenses</code>, <code>meridian_crawl_fresh</code>, <code>meridian_synthesize</code>, and <code>meridian_network_peers</code>.
-        </p>
-      </section>
 
-      <section id="alpha-status">
-        <h2>Alpha Status &amp; Contributing</h2>
         <p>
-          Meridian <code>v0.1.0-alpha</code> works today on your laptop, inside Docker, over Tailscale/WireGuard, or across servers with reachable ports. Two big pieces remain open for contributors before a broader consumer network can self-organize:
+          Over stdio MCP (<code>uv run meridian mcp</code>), your AI agent gets seven tools: <code>meridian_search</code>, <code>meridian_status</code>, <code>meridian_bookmarks</code>, <code>meridian_trust_lenses</code>, <code>meridian_crawl_fresh</code>, <code>meridian_synthesize</code>, and <code>meridian_network_peers</code>.
+        </p>
+
+        <h3>What works today, and where contributors are welcome</h3>
+        <p>
+          Meridian <code>v0.1.0-alpha</code> works today on your laptop, inside Docker Compose, on a home LAN, over WireGuard/Tailscale, and between cloud servers. Two open pieces remain before home computers everywhere can connect to strangers behind Wi-Fi routers automatically:
         </p>
         <ul>
-          <li><strong>Home-router NAT traversal:</strong> Coordinated UDP/QUIC hole-punching and lightweight relay support so home computers behind residential NAT routers can accept peer queries directly.</li>
-          <li><strong>Federated bootstrap directory &amp; CMS plugins:</strong> Always-on seed peers and automated <code>/.well-known/webindex</code> exporters for Hugo, Astro, Next.js, Jekyll, and WordPress.</li>
+          <li><a href="https://github.com/cheddarking/meridian/issues/1" target="_blank" rel="noopener noreferrer">Issue #1 — Home-router NAT traversal</a> (STUN/QUIC hole-punching or lightweight relays for <code>meridian-node</code>).</li>
+          <li><a href="https://github.com/cheddarking/meridian/issues/2" target="_blank" rel="noopener noreferrer">Issue #2 — Public bootstrap seed directory</a> (open seed discovery and dead-peer cleanup).</li>
+          <li><a href="https://github.com/cheddarking/meridian/issues/3" target="_blank" rel="noopener noreferrer">Issue #3 — Static-site &amp; CMS plugins</a> (Hugo, Astro, Next.js, Jekyll, WordPress <code>/.well-known/webindex</code> exporters).</li>
+          <li><a href="https://github.com/cheddarking/meridian/issues/4" target="_blank" rel="noopener noreferrer">Issue #4 — Prebuilt binaries &amp; Homebrew</a> (skipping local Rust compilation for casual users).</li>
         </ul>
         <p>
-          See <a href="https://github.com/cheddarking/meridian/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">CONTRIBUTING.md</a>, <a href="https://github.com/cheddarking/meridian/tree/main/docs/rfc" target="_blank" rel="noopener noreferrer">docs/rfc/</a>, and <a href="https://github.com/cheddarking/meridian/blob/main/docs/LAUNCH_PLAN.md" target="_blank" rel="noopener noreferrer">docs/LAUNCH_PLAN.md</a>.
+          Read <a href="https://github.com/cheddarking/meridian/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">CONTRIBUTING.md</a> or inspect the frozen binary wire specs in <a href="https://github.com/cheddarking/meridian/tree/main/docs/rfc" target="_blank" rel="noopener noreferrer">docs/rfc/</a>.
         </p>
-      </section>
 
-      <footer>
-        Meridian · MIT License · <a href="https://github.com/cheddarking/meridian" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://github.com/cheddarking/meridian/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
-      </footer>
+        <footer class="article-footer">
+          <span>Meridian · Open Source under the MIT License</span>
+          <span>
+            <a href="https://github.com/cheddarking/meridian" target="_blank" rel="noopener noreferrer">GitHub</a> ·
+            <a href="https://github.com/cheddarking/meridian/blob/main/AGENT_INSTALL.md" target="_blank" rel="noopener noreferrer">Agent Install</a> ·
+            <a href="https://github.com/cheddarking/meridian/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+          </span>
+        </footer>
+      </section>
     </main>
   </div>
 

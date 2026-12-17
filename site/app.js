@@ -1,20 +1,36 @@
 (function () {
   const menuBtn = document.getElementById("menuBtn");
-  const sidebar = document.getElementById("sidebar");
+  const toc = document.getElementById("toc");
+  const progressBar = document.getElementById("readProgress");
 
-  if (menuBtn && sidebar) {
+  if (menuBtn && toc) {
     menuBtn.addEventListener("click", function () {
-      const open = sidebar.classList.toggle("open");
-      menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      const isOpen = toc.classList.toggle("open");
+      menuBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
     });
 
-    sidebar.querySelectorAll("a").forEach(function (link) {
+    toc.querySelectorAll("a").forEach(function (link) {
       link.addEventListener("click", function () {
-        sidebar.classList.remove("open");
+        toc.classList.remove("open");
         menuBtn.setAttribute("aria-expanded", "false");
       });
     });
   }
+
+  function updateProgress() {
+    if (!progressBar) return;
+    const docEl = document.documentElement;
+    const scrollable = docEl.scrollHeight - window.innerHeight;
+    if (scrollable <= 0) {
+      progressBar.style.width = "0%";
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, (window.scrollY / scrollable) * 100));
+    progressBar.style.width = pct.toFixed(1) + "%";
+  }
+
+  window.addEventListener("scroll", updateProgress, { passive: true });
+  updateProgress();
 
   document.querySelectorAll(".code-wrap").forEach(function (wrap) {
     const pre = wrap.querySelector("pre");
@@ -37,7 +53,7 @@
     wrap.appendChild(btn);
   });
 
-  const navLinks = Array.from(document.querySelectorAll("#sidebar a"));
+  const navLinks = Array.from(document.querySelectorAll("#toc a"));
   const sections = navLinks
     .map(function (a) {
       const id = (a.getAttribute("href") || "").replace("#", "");

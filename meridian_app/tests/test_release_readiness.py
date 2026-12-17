@@ -180,17 +180,24 @@ def test_open_source_release_files_and_ci_yaml() -> None:
         "AGENT_INSTALL.md",
         "llms.txt",
         os.path.join("skills", "meridian", "SKILL.md"),
-        os.path.join("docs", "LAUNCH_PLAN.md"),
-        os.path.join("docs", "LAUNCH_DRAFTS.md"),
         os.path.join("site", ".nojekyll"),
         os.path.join("site", "index.html"),
         os.path.join("site", "styles.css"),
         os.path.join("site", "app.js"),
+        os.path.join("site", "assets", "hero-meridian.jpg"),
+        os.path.join("site", "assets", "compression-diagram.jpg"),
+        os.path.join("site", "assets", "onion-swarm.jpg"),
+        os.path.join("site", "assets", "trust-lenses.jpg"),
         os.path.join(".github", "workflows", "ci.yml"),
         os.path.join(".github", "workflows", "pages.yml"),
     )
     for rel in expected:
         assert (root / rel).is_file(), f"Missing release artifact: {rel}"
+        assert (root / rel).stat().st_size > 0 or rel.endswith(".nojekyll")
+
+    # Launch planning notes stay private outside the public repository.
+    assert not (root / "docs" / "LAUNCH_PLAN.md").exists()
+    assert not (root / "docs" / "LAUNCH_DRAFTS.md").exists()
 
     ci_doc = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     assert "ubuntu-latest" in ci_doc["jobs"]["verify"]["strategy"]["matrix"]["os"]
@@ -209,11 +216,24 @@ def test_open_source_release_files_and_ci_yaml() -> None:
 
     site_html = (root / "site" / "index.html").read_text(encoding="utf-8")
     site_js = (root / "site" / "app.js").read_text(encoding="utf-8")
+    readme_md = (root / "README.md").read_text(encoding="utf-8")
+    llms_txt = (root / "llms.txt").read_text(encoding="utf-8")
     assert "innerHTML" not in site_html
     assert "innerHTML" not in site_js
     assert "meridian setup-agent" in site_html
 
-    drafts_lower = (root / "docs" / "LAUNCH_DRAFTS.md").read_text(encoding="utf-8").lower()
+    for asset_name in (
+        "hero-meridian.jpg",
+        "compression-diagram.jpg",
+        "onion-swarm.jpg",
+        "trust-lenses.jpg",
+    ):
+        assert f"assets/{asset_name}" in site_html, f"Missing {asset_name} in site/index.html"
+        assert f"site/assets/{asset_name}" in readme_md, f"Missing {asset_name} in README.md"
+
+    for doc_name, doc_text in (("README.md", readme_md), ("site/index.html", site_html), ("llms.txt", llms_txt)):
+        assert "LAUNCH_PLAN" not in doc_text and "LAUNCH_DRAFTS" not in doc_text, doc_name
+
     banned_ai_tells = (
         "delve",
         "tapestry",
@@ -227,8 +247,10 @@ def test_open_source_release_files_and_ci_yaml() -> None:
         "testament",
         "boasts",
     )
-    for phrase in banned_ai_tells:
-        assert phrase not in drafts_lower, f"Humanizer violation in LAUNCH_DRAFTS.md: {phrase}"
+    for label, text in (("README.md", readme_md), ("site/index.html", site_html)):
+        lowered = text.lower()
+        for phrase in banned_ai_tells:
+            assert phrase not in lowered, f"Humanizer violation in {label}: {phrase}"
 
     agents_md = (root / "AGENTS.md").read_text(encoding="utf-8")
     assert "/home/elvis" not in agents_md

@@ -18,7 +18,7 @@
 - `uv run meridian publish --domain <DOMAIN> --input <DIR> --output <FILE>` — Mint a signed `MWI1` / `/.well-known/webindex` site bundle.
 
 ## Architecture, Protocols & Governance
-- [docs/LAUNCH_PLAN.md](docs/LAUNCH_PLAN.md): Alpha readiness boundaries and release roadmap.
+- [CONTRIBUTING.md](CONTRIBUTING.md): Contributor setup, invariants, and open priorities.
 - [docs/research/01-architecture-meridian.md](docs/research/01-architecture-meridian.md): MDL-Web, dual-coordinate Semantic Cell + DHT, Three-Engine Epistemic Stack.
 - [docs/rfc/001-meridian-compress-wire-format.md](docs/rfc/001-meridian-compress-wire-format.md): Frozen MRD1/MRD2 compression format & C-ABI.
 - [docs/rfc/002-meridian-net-protocol.md](docs/rfc/002-meridian-net-protocol.md): Frozen HRW DHT, MND1/MNET 2-hop onion routing & Local PPR.
